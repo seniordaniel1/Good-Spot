@@ -1,0 +1,39 @@
+# --- Secrets -----------------------------------------------------------
+# Never commit real credentials. Local secrets live in .env; deployed
+# secrets live in AWS Parameter Store / Secrets Manager.
+.env
+.env.*
+!.env.example
+
+# --- Java / Maven ------------------------------------------------------
+target/
+*.class
+*.jar
+*.war
+# Maven Wrapper downloads this jar on first run; it is regenerated.
+.mvn/wrapper/maven-wrapper.jar
+
+# --- Node / Angular ----------------------------------------------------
+node_modules/
+dist/
+.angular/
+npm-debug.log*
+yarn-error.log*
+
+# --- IDE ---------------------------------------------------------------
+.idea/
+*.iml
+.vscode/
+!.vscode/extensions.json
+.settings/
+.project
+.classpath
+
+# --- OS ----------------------------------------------------------------
+.DS_Store
+Thumbs.db
+
+# --- Local runtime -----------------------------------------------------
+# Postgres data directory if Compose is ever pointed at a bind mount.
+pgdata/
+*.log

@@ -1,0 +1,70 @@
+# GoodSpot
+
+Finds the best pickleball court to go to right now — factoring in how busy it's
+likely to be, not just how close it is.
+
+> **Status: in development.** Nothing below is built yet. This README is filled
+> in as the project is built; see the Roadmap.
+
+## The problem
+
+Pickleball courts are first-come-first-served and unevenly busy. "Nearest court"
+is the wrong answer when the nearest court has eight people waiting on it at 6pm.
+The question GoodSpot answers is: *where should I go at 6pm today so I can
+actually get on a court?*
+
+## The hard part
+
+There is no reliable public source for how busy a court is. Google's "popular
+times" is not available through the Places API and is scrape-only and fragile.
+
+So GoodSpot combines several weak but free public signals — day and time,
+weather and wind, daylight, holidays — each with its own reliability weight,
+into a single busyness forecast plus a **confidence score**. If a signal source
+fails, confidence drops and the product still returns an answer.
+
+## Architecture
+
+<!-- Diagram goes here (session 17). -->
+
+| Piece | Stack | Responsibility |
+|---|---|---|
+| `api/` | Java 21, Spring Boot 4 | Courts, signals, busyness scoring, ranking, OpenAPI |
+| `web/` | Angular, TypeScript | Ranked list of nearby courts with busyness and confidence |
+| Database | PostgreSQL | Courts, cached weather, computed scores |
+
+Deployed on AWS: RDS, EC2, ECR, S3 + CloudFront, CloudWatch. Every AWS resource
+is documented in [`docs/AWS.md`](docs/AWS.md), including its monthly cost and
+how to delete it.
+
+## Running locally
+
+<!-- Filled in during session 1, and updated in the same commit as any change
+     to setup. Target: one command from a clean clone. -->
+
+```
+docker compose up
+```
+
+## Signal fusion design
+
+<!-- Session 18. How each signal is normalized, how weights were chosen, how
+     confidence is derived, and how the system degrades when a source is down. -->
+
+## Testing
+
+<!-- Session 5 / 6. Unit tests for scoring and ranking; Testcontainers
+     integration tests against real Postgres. -->
+
+## Roadmap
+
+Four-week v1, then a v2 backlog. Both are in [`CLAUDE.md`](CLAUDE.md).
+
+## What I'd do differently
+
+<!-- Session 18. Honest section. No invented metrics anywhere in this file —
+     any number here comes from something that was actually measured. -->
+
+## Decisions
+
+Architectural decisions and their tradeoffs: [`docs/DECISIONS.md`](docs/DECISIONS.md).
