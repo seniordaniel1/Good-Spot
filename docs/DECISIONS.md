@@ -22,8 +22,12 @@ means I haven't understood the tradeoff yet.
 
 **Context**
 
-<!-- One deploy target, one developer, a four-week timeline, and a stated goal
-     that a clean clone runs with one command. Fill in why that framing matters. -->
+It's just me working on this. The timeline is four weeks. There is one
+deployment target: the API on a single EC2 instance, the Angular build on S3
+behind CloudFront. Both halves ship to places I control, on my schedule.
+
+v1's definition of done says the project must run with one command from a
+clean clone.
 
 **Options**
 
@@ -32,14 +36,25 @@ means I haven't understood the tradeoff yet.
 
 **Choice**
 
-<!-- Monorepo. Write the reasoning in your own words — the version you'd say
-     out loud in an interview, not a restatement of the bullets. -->
+One repo. I'm one developer and deployment is simpler working in one
+codebase, but the deciding factor is the clean-clone requirement: splitting the
+repo won't satisfy it. `docker-compose.yml` can only live in one of the two
+repos, so cloning that repo gets you half an application and the one-command
+start doesn't exist.
 
 **Consequence**
 
-<!-- What does this cost? Think about: CI runtime as the repo grows, what
-     happens if the web app ever needs its own release cadence, and what you'd
-     have to do to split it later. -->
+CI time will increase. GitHub Actions triggers on a push to the repo, not to
+a directory, so by default a one-line change in `web/` runs the whole Java test
+suite including Testcontainers starting Postgres. Path filters are the fix if it
+gets annoying.
+
+<!-- TODO: what the monorepo costs that the split wouldn't. Think about what a
+     new contributor sees and has to understand on day one. -->
+
+I'd split when there's a second consumer of the API that I don't control —
+another team's service, or something else. At that point the API isn't this web
+app's backend any more, it's a product with its own versioning.
 
 ---
 
