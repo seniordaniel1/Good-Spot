@@ -60,8 +60,8 @@ app's backend any more, it's a product with its own versioning.
 
 ## ADR-002: JPA vs plain JDBC for data access
 
-- **Date:** TBD
-- **Status:** Proposed (decide in session 1)
+- **Date:** 2026-11-02
+- **Status:** Accepted
 
 **Context**
 
@@ -74,8 +74,13 @@ app's backend any more, it's a product with its own versioning.
 
 **Choice**
 
-<!-- -->
+<!-- JdbcClient. In your own words: what made it decisive? The prompts were
+     that the data model has no associations, and that PostgreSQL is a gap you
+     are deliberately closing in v1. -->
 
 **Consequence**
 
-<!-- Consider: the haversine query in session 2 is hand-written SQL either way. -->
+<!-- What does this cost? Prompts: every insert and row mapper is hand-written
+     and that grows with the schema; there is no free pagination; and JPA is
+     what most Spring job descriptions expect, so you will be asked why not.
+     Also: the haversine query in session 2 is hand-written SQL either way. -->
