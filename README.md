@@ -39,12 +39,46 @@ how to delete it.
 
 ## Running locally
 
-<!-- Filled in during session 1, and updated in the same commit as any change
-     to setup. Target: one command from a clean clone. -->
+Requires Docker, Java 21 and a JDK on PATH. Maven comes from the wrapper.
+
+Start Postgres:
 
 ```
-docker compose up
+docker compose up -d
 ```
+
+Run the API:
+
+```
+cd api && ./mvnw spring-boot:run
+```
+
+Confirm the app is connected to the database -- `db` must be `UP`:
+
+```
+curl http://localhost:8080/actuator/health
+```
+
+Stop and keep your data:
+
+```
+docker compose down
+```
+
+`docker compose down -v` also deletes the `pgdata` volume, resetting the
+database to empty.
+
+### A note on ports
+
+Postgres is published on host port **5433**, not the usual 5432, because the
+development machine already runs a native PostgreSQL service on 5432. The
+container listens on 5432 internally; only the host side moved. Point any GUI
+client at `localhost:5433`, database `goodspot`, user `goodspot`.
+
+Every datasource value is an environment variable with a local default
+(`SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD`), so the same build runs
+against RDS without a code change. Copy `.env.example` to `.env` to change the
+local credentials; `.env` is read by Docker Compose and is gitignored.
 
 ## Signal fusion design
 

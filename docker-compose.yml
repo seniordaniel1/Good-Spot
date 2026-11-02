@@ -1,0 +1,39 @@
+# Explicit project name. Without it, Compose derives one from the directory
+# name, which collides with the archived prototype that was built in this same
+# folder -- its containers then show up as "orphans" of this project and
+# `docker compose down --remove-orphans` would delete them.
+name: goodspot-v1
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      # The official Postgres image creates this database and user on first
+      # startup, using the empty volume. Changing these later has no effect
+      # unless the volume is deleted.
+      POSTGRES_DB: ${POSTGRES_DB:-goodspot}
+      POSTGRES_USER: ${POSTGRES_USER:-goodspot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-goodspot}
+    ports:
+      # hostPort:containerPort. Host side is 5433, not 5432, because a native
+      # PostgreSQL 18 Windows service owns 5432 on this machine. The container
+      # still listens on 5432 internally -- only the host side moved. Once the
+      # API runs in a container too it will reach Postgres at db:5432 over the
+      # Compose network and ignore this mapping entirely.
+      - "5433:5432"
+    volumes:
+      # Named volume, managed by Docker. Data survives `docker compose down`.
+      # `docker compose down -v` deletes it.
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # pg_isready returns 0 only once Postgres accepts connections. Without
+      # this, `depends_on` would consider the container ready the instant it
+      # starts, which is several seconds too early.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-goodspot} -d ${POSTGRES_DB:-goodspot}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
