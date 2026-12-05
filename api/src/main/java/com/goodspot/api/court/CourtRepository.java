@@ -13,31 +13,83 @@ public class CourtRepository {
         this.jdbc = jdbc;
     }
 
+    /*
+     * Two stages, in this order, for a reason:
+     *
+     *   1. Bounding box (the inner WHERE). Plain range comparisons on lat and
+     *      lng, which can use court_lat_lng_idx. Computed in Java by
+     *      BoundingBox so the SQL stays simple and the math is unit-tested.
+     *
+     *   2. Haversine (the inner SELECT + outer WHERE). Real great-circle
+     *      distance, computed only for rows that survived the box, then
+     *      filtered to radiusKm exactly.
+     *
+     * Haversine, with phi = latitude and lambda = longitude in radians:
+     *
+     *   a = sin^2(dphi / 2) + cos(phi1) * cos(phi2) * sin^2(dlambda / 2)
+     *   d = 2 * R * asin(sqrt(a))
+     *
+     * LEAST(1, ...) guards asin(): floating-point rounding can push sqrt(a) a
+     * hair above 1 for near-antipodal points, and Postgres raises "input is out
+     * of range" instead of returning NaN.
+     *
+     * The subquery exists so distance_km is computed once and can be used in
+     * both WHERE and ORDER BY; Postgres does not let WHERE reference a SELECT
+     * alias from the same level.
+     *
+     * id is a tie-breaker so equal distances come back in a stable order.
+     *
+     * Every value is a bound parameter. Nothing is concatenated into the SQL.
+     */
+    private static final String FIND_NEAR_SQL = """
+            SELECT id, name, lat, lng, court_count, indoor, lit, distance_km
+            FROM (
+                SELECT c.*,
+                       2 * :earthRadiusKm * asin(LEAST(1, sqrt(
+                           power(sin(radians(c.lat - :lat) / 2), 2)
+                         + cos(radians(:lat)) * cos(radians(c.lat))
+                         * power(sin(radians(c.lng - :lng) / 2), 2)
+                       ))) AS distance_km
+                FROM court c
+                WHERE c.lat BETWEEN :minLat AND :maxLat
+                  AND c.lng BETWEEN :minLng AND :maxLng
+            ) nearby
+            WHERE distance_km <= :radiusKm
+            ORDER BY distance_km, id
+            """;
+
     /**
      * Courts within radiusKm of (lat, lng), nearest first.
      *
-     * YOU WRITE THIS ONE. The contract:
      *   - returns every court whose great-circle distance <= radiusKm
      *   - ordered by that distance ascending
      *   - empty list when nothing is in range (not null, not an exception)
-     *
-     * Two stages, in this order, for a reason:
-     *
-     *   1. Bounding box. Reject most rows with cheap range comparisons on lat
-     *      and lng so the index court_lat_lng_idx can be used. One degree of
-     *      latitude is ~111 km everywhere. One degree of longitude is ~111 km
-     *      at the equator and shrinks as you move toward the poles -- by a
-     *      factor you can work out from the latitude you are searching at.
-     *      Make the box slightly generous; it only has to not lose rows.
-     *
-     *   2. Haversine. Compute real distance on the survivors and filter to
-     *      radiusKm exactly. Postgres gives you radians(), sin(), cos(),
-     *      asin() and sqrt(). Earth mean radius: 6371.0088 km.
-     *
-     * Use jdbc.sql(...).param(...)... and map rows into NearbyCourt.
-     * Bind every value as a parameter -- never concatenate into the SQL.
      */
     public List<NearbyCourt> findNear(double lat, double lng, double radiusKm) {
-        throw new UnsupportedOperationException("TODO: implement the bounding-box + haversine query");
+        BoundingBox box = BoundingBox.around(lat, lng, radiusKm);
+
+        return jdbc.sql(FIND_NEAR_SQL)
+                .param("earthRadiusKm", BoundingBox.EARTH_RADIUS_KM)
+                .param("lat", lat)
+                .param("lng", lng)
+                .param("minLat", box.minLat())
+                .param("maxLat", box.maxLat())
+                .param("minLng", box.minLng())
+                .param("maxLng", box.maxLng())
+                .param("radiusKm", radiusKm)
+                .query((rs, rowNum) -> new NearbyCourt(
+                        new Court(
+                                rs.getLong("id"),
+                                rs.getString("name"),
+                                rs.getDouble("lat"),
+                                rs.getDouble("lng"),
+                                rs.getInt("court_count"),
+                                rs.getBoolean("indoor"),
+                                // getBoolean() would turn NULL into false --
+                                // exactly the "unknown means unlit" bug V1 warns about.
+                                rs.getObject("lit", Boolean.class)
+                        ),
+                        rs.getDouble("distance_km")))
+                .list();
     }
 }
