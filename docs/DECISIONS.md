@@ -84,3 +84,47 @@ app's backend any more, it's a product with its own versioning.
      and that grows with the schema; there is no free pagination; and JPA is
      what most Spring job descriptions expect, so you will be asked why not.
      Also: the haversine query in session 2 is hand-written SQL either way. -->
+
+---
+
+## ADR-003: Nearby-court search — bounding box in Java, haversine in SQL
+
+- **Date:** 2026-12-05
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- `GET /courts?lat=&lng=&radiusKm=` must return every court within a
+  great-circle radius, nearest first.
+- No PostGIS (CLAUDE.md constraint): position is two `DOUBLE PRECISION` columns.
+- Haversine is a function of each row, so on its own it forces a full table scan.
+
+**Options**
+
+- Haversine only, in SQL — simplest; scans every row.
+- Bounding box + haversine, box computed in SQL — one statement; box math
+  duplicated as SQL expressions, hard to unit-test.
+- Bounding box computed in Java (`BoundingBox`), bound as four parameters;
+  haversine in SQL. ← chosen
+- Haversine in Java after loading candidates — moves rows over the wire just to
+  throw most away, and `ORDER BY`/`LIMIT` can no longer happen in the database.
+- PostGIS `ST_DWithin` with a GiST index — ruled out by the constraint.
+
+**Choice**
+
+- Box in Java, haversine in SQL. The box is plain `BETWEEN` ranges the
+  `(lat, lng)` index can serve (confirmed with `EXPLAIN`: Index Scan on
+  `court_lat_lng_idx`); the box math is a pure function covered by unit tests.
+- Box is conservative: longitude extent uses `cos()` of the poleward edge.
+- Box reaching a pole or crossing ±180° falls back to all longitudes —
+  correct, less selective.
+
+**Consequence**
+
+- With 4 seeded rows Postgres will sequential-scan anyway; the index only pays
+  off at OSM-import scale (v2). Nothing has been measured at that scale.
+- Antimeridian fallback scans a full latitude band; fine for NJ, wrong choice
+  for a global product (split into two ranges instead).
+- Revisit if v2 imports courts nationally: measure, then consider PostGIS or a
+  geohash column.
+- <!-- Daniel: in your own words, why compute the box in Java rather than SQL? -->
