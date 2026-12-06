@@ -128,3 +128,89 @@ app's backend any more, it's a product with its own versioning.
 - Revisit if v2 imports courts nationally: measure, then consider PostGIS or a
   geohash column.
 - <!-- Daniel: in your own words, why compute the box in Java rather than SQL? -->
+
+---
+
+## ADR-004: Weather cache in Postgres, with stale fallback
+
+- **Date:** 2026-12-06
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Every busyness request (session 4) needs weather for several courts.
+- NWS is free and official but has no SLA, asks clients to be gentle, and
+  only changes the hourly forecast about once an hour.
+- CLAUDE.md non-negotiable: every external call is cached and fails without
+  taking down the request.
+
+**Options**
+
+- No cache — simplest; one page load = several NWS calls, NWS outage = our outage.
+- In-memory cache (`ConcurrentHashMap`, or Caffeine) — fast, no schema; lost on
+  every restart/redeploy, so each deploy starts cold. Caffeine is a new dependency.
+- Postgres cache, raw NWS JSON in a JSONB column — one row per place; "hour
+  containing T" has to be dug out of JSON.
+- Postgres cache, normalised: `weather_location` + one `weather_hour` row per
+  forecast hour. ← chosen
+
+**Choice**
+
+- Normalised tables (V3). Key is the point rounded to 4 decimal places, which
+  is NWS's own precision, stored as `NUMERIC` so `=` is exact.
+- Freshness rules: younger than 1 h → FRESH, no call. Older → refetch. NWS
+  failing → serve up to 12 h old as STALE, beyond that UNAVAILABLE. After a
+  failure, back off 5 min for that location.
+- Refresh is one transaction; the upsert runs first so it locks the location
+  row and serialises concurrent refreshes (verified: without that ordering, a
+  second concurrent refresh fails on the primary key).
+
+**Consequence**
+
+- ~156 rows rewritten per location per hour — trivial at 4 courts.
+- Two courts in the same NWS grid cell but >11 m apart are cached twice.
+  Keying on the NWS grid (office, x, y) would dedupe; not worth it yet.
+- Backoff state is in memory, so it resets on restart (one extra NWS attempt).
+- 1 h / 12 h / 5 min are judgement calls, not measured. They live in config.
+- <!-- Daniel: in your own words, why Postgres over in-memory here? -->
+
+---
+
+## ADR-005: NWS client — RestClient, hand-written rate limiter, no new dependencies
+
+- **Date:** 2026-12-06
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Need: User-Agent on every call, short timeouts, rate limiting, and every
+  failure turned into "weather unknown", never a 500.
+- "Ask me before adding a major dependency."
+
+**Options**
+
+- HTTP: `RestClient` (Spring, synchronous) ← chosen / `WebClient` (reactive —
+  pulls in WebFlux for an app that is otherwise blocking) / Spring HTTP
+  interface (`@HttpExchange`, nice for big APIs; we call two endpoints) /
+  raw `java.net.http.HttpClient` (no JSON mapping, no test support).
+- Rate limit + resilience: Resilience4j or Bucket4j (complete, but a new
+  dependency each) / a ~40-line `RateLimiter` that spaces calls and refuses
+  instead of queueing past 2 s ← chosen.
+- Transport: JDK `HttpClient` under `RestClient` via `JdkClientHttpRequestFactory`
+  ← chosen; no Apache/OkHttp dependency.
+
+**Choice**
+
+- `RestClient` bean dedicated to NWS (base URL, User-Agent, Accept, 3 s
+  connect / 5 s read timeouts). `NwsClient` wraps every failure as
+  `NwsUnavailableException`; `WeatherService` decides what to do about it.
+- The forecast URL NWS returns is only followed if it is on `api.weather.gov`
+  (don't let a response body steer the server to another host).
+
+**Consequence**
+
+- No circuit breaker or retry metrics; the per-location backoff is a crude
+  circuit breaker. Resilience4j is the upgrade if a second upstream appears.
+- The limiter is per JVM; two EC2 instances would each allow the full rate.
+  v1 has one instance.
+- <!-- Daniel: why refuse after 2 s rather than queue until it's our turn? -->
