@@ -1,11 +1,28 @@
 package com.goodspot.api.court;
 
 import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class CourtRepository {
+
+    /**
+     * One court row -> Court, shared by every query that returns courts.
+     *
+     * lit uses getObject(..., Boolean.class), not getBoolean(): getBoolean()
+     * turns NULL into false -- exactly the "unknown means unlit" bug V1 warns about.
+     */
+    private static final RowMapper<Court> COURT = (rs, rowNum) -> new Court(
+            rs.getLong("id"),
+            rs.getString("name"),
+            rs.getDouble("lat"),
+            rs.getDouble("lng"),
+            rs.getInt("court_count"),
+            rs.getBoolean("indoor"),
+            rs.getObject("lit", Boolean.class));
 
     private final JdbcClient jdbc;
 
@@ -78,18 +95,16 @@ public class CourtRepository {
                 .param("maxLng", box.maxLng())
                 .param("radiusKm", radiusKm)
                 .query((rs, rowNum) -> new NearbyCourt(
-                        new Court(
-                                rs.getLong("id"),
-                                rs.getString("name"),
-                                rs.getDouble("lat"),
-                                rs.getDouble("lng"),
-                                rs.getInt("court_count"),
-                                rs.getBoolean("indoor"),
-                                // getBoolean() would turn NULL into false --
-                                // exactly the "unknown means unlit" bug V1 warns about.
-                                rs.getObject("lit", Boolean.class)
-                        ),
+                        COURT.mapRow(rs, rowNum),
                         rs.getDouble("distance_km")))
                 .list();
+    }
+
+    /** One court by primary key; empty if no such court. */
+    public Optional<Court> findById(long id) {
+        return jdbc.sql("SELECT id, name, lat, lng, court_count, indoor, lit FROM court WHERE id = :id")
+                .param("id", id)
+                .query(COURT)
+                .optional();
     }
 }

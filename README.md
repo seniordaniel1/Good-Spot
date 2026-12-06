@@ -75,6 +75,31 @@ development machine already runs a native PostgreSQL service on 5432. The
 container listens on 5432 internally; only the host side moved. Point any GUI
 client at `localhost:5433`, database `goodspot`, user `goodspot`.
 
+### Weather (National Weather Service)
+
+The API calls the free, keyless [NWS API](https://www.weather.gov/documentation/services-web-api)
+for hourly forecasts. NWS requires a `User-Agent` that identifies the app and
+a way to contact you. Set your own before running:
+
+```
+# macOS / Linux / Git Bash
+export NWS_USER_AGENT="GoodSpot/0.1 (you@example.com)"
+# PowerShell
+$env:NWS_USER_AGENT = "GoodSpot/0.1 (you@example.com)"
+```
+
+Without it the default names the app and this repository. Forecasts are cached
+in Postgres (`weather_location`, `weather_hour`) for an hour. If NWS is down
+the API still answers, from older cached data or with weather marked
+`UNAVAILABLE`.
+
+Try it (court ids 1-4 are the seeded courts; `at` is optional, default now):
+
+```
+curl "http://localhost:8080/courts/1/weather"
+curl "http://localhost:8080/courts/1/weather?at=2026-12-08T18:00:00-05:00"
+```
+
 Every datasource value is an environment variable with a local default
 (`SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD`), so the same build runs
 against RDS without a code change. Copy `.env.example` to `.env` to change the

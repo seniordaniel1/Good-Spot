@@ -1,14 +1,23 @@
 package com.goodspot.api.court;
 
+import com.goodspot.api.weather.WeatherReport;
+import com.goodspot.api.weather.WeatherService;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Positive;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/courts")
@@ -19,9 +28,13 @@ public class CourtController {
     private static final String MAX_RADIUS_KM = "100";
 
     private final CourtRepository courts;
+    private final WeatherService weather;
+    private final Clock clock;
 
-    CourtController(CourtRepository courts) {
+    CourtController(CourtRepository courts, WeatherService weather, Clock clock) {
         this.courts = courts;
+        this.weather = weather;
+        this.clock = clock;
     }
 
     /**
@@ -43,5 +56,28 @@ public class CourtController {
             @Positive @DecimalMax(MAX_RADIUS_KM) double radiusKm
     ) {
         return courts.findNear(lat, lng, radiusKm);
+    }
+
+    /**
+     * The NWS forecast hour for a court at a time, plus how trustworthy it is.
+     *
+     * Exists so the weather client can be exercised and inspected on its own
+     * before session 4 folds weather into the busyness score.
+     *
+     * at is ISO-8601 with an offset, e.g. 2026-12-06T18:00:00-05:00. Omitted
+     * means now. NWS being down is NOT an error here: the response is still
+     * 200, with status STALE or UNAVAILABLE. Unknown court is 404 (session 7
+     * replaces this one-off with consistent error handling).
+     */
+    @GetMapping("/{id}/weather")
+    public WeatherReport weather(
+            @PathVariable long id,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime at
+    ) {
+        Court court = courts.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No court with id " + id));
+        Instant when = at == null ? clock.instant() : at.toInstant();
+        return weather.forecastAt(court.lat(), court.lng(), when);
     }
 }
