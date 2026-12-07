@@ -214,3 +214,120 @@ app's backend any more, it's a product with its own versioning.
 - The limiter is per JVM; two EC2 instances would each allow the full rate.
   v1 has one instance.
 - <!-- Daniel: why refuse after 2 s rather than queue until it's our turn? -->
+
+---
+
+## ADR-006: Busyness model — additive push from neutral, confidence as evidence share
+
+- **Date:** 2026-12-07
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- No public source measures court busyness; v1 combines four weak signals
+  (day/time, weather, daylight, holidays).
+- CLAUDE.md: each signal returns a normalised `BusynessSignal` (value, weight,
+  confidence); adding/removing a signal must not touch scoring; a failed
+  source lowers confidence but still yields a score.
+
+**Options**
+
+- Weighted average of per-signal busyness estimates (each signal says "how
+  busy, 0–1") — familiar; neutral signals drag the result toward their
+  chosen number; a missing signal changes the mix.
+- Multiplicative: baseline × weather factor × light factor … — "dark ⇒ empty"
+  falls out naturally; the baseline signal is special, so the scorer must
+  know which signal is which.
+- Additive: `score = clamp(0.5 + Σ value·weight·confidence, 0, 1)`,
+  `confidence = Σ weight·confidence / Σ weight` ← chosen
+- A trained model — needs labelled observations; that is v2 field validation.
+
+**Choice**
+
+- Additive. Value ∈ [−1, 1] (0 = no effect), weight from config (trust in
+  this kind of evidence), confidence per reading (trust in this reading).
+- Missing/failed signal = confidence 0 → pushes nothing, still counts in the
+  confidence denominator.
+- Signals are Spring beans injected as `List<Signal>`; the scorer is a pure
+  function that never names one. A throwing signal is caught per-signal.
+
+**Consequence**
+
+- No hard veto: "dark and unlit" only empties a court if the daylight weight
+  is large enough. With unknown lighting (all seeded courts) the push is small.
+- Confidence is evidence coverage, not accuracy. Nothing is calibrated; no
+  accuracy claims until v2 measures them.
+- All weights and curves are hand-picked. Upside of the linear form: v2 can
+  fit them (e.g. logistic regression on field observations).
+- <!-- Daniel: in your own words, why additive over a weighted average? -->
+
+---
+
+## ADR-007: Ranking — 0.7 busyness / 0.3 distance, distance scaled by search radius
+
+- **Date:** 2026-12-07
+- **Status:** Proposed — *Drafted by Claude — Daniel to review (CLAUDE.md
+  says these weights are your design decision)*
+
+**Context**
+
+- `GET /courts/best` must order courts by "where should I go", blending
+  predicted busyness with haversine distance. Weights live in config.
+
+**Options**
+
+- Weights: busyness-heavy (0.7/0.3) ← chosen default / equal (0.5/0.5) /
+  distance-heavy (0.3/0.7).
+- Distance scaling: by search radius ← chosen / by farthest court returned
+  (a court's score then depends on which other courts are present) / raw km
+  (different units from busyness, so weights stop meaning anything).
+- Fold confidence into rank (shrink busyness toward 0.5 when unsure) / leave
+  it out and return it alongside ← chosen.
+
+**Choice**
+
+- `rankScore = (wB·(1−busyness) + wD·(1−dist/radius)) / (wB+wD)`; ties →
+  closer, then lower id. Weights in `goodspot.ranking`.
+
+**Consequence**
+
+- 0.7/0.3 says a quiet court a few km farther beats a packed one next door —
+  the product's premise — but is not measured; field data (v2) should tune it.
+- Larger `radiusKm` makes every court look relatively closer, so the same two
+  courts can swap order between a 5 km and a 50 km search.
+- Unsure scores aren't penalised in rank; the client must show confidence.
+- <!-- Daniel: your weights and why. Would you walk 2 extra km to skip a wait? -->
+
+---
+
+## ADR-008: Sun times computed locally; holidays as rules, not a dated list
+
+- **Date:** 2026-12-07
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Daylight and holiday signals need sunrise/sunset and a holiday calendar.
+- CLAUDE.md: no new data source or major dependency without asking.
+
+**Options**
+
+- Sun: sunrise-sunset API (new external call: caching, rate limits, failure
+  modes) / a solar library (new dependency) / ~60 lines of the standard
+  sunrise equation ← chosen.
+- Holidays: holiday API (external call) / a static dated list in a file
+  (goes stale every January) / rules like "4th Thursday of November" ← chosen.
+
+**Choice**
+
+- `SunCalculator` (Wikipedia "sunrise equation", NOAA-derived). Checked
+  against the Python `astral` library: within ~2 min at mid-latitudes.
+- `HolidayCalendar`: 11 federal holidays + day after Thanksgiving, with
+  observed weekdays; each sorted into major day off / partial day off / family.
+
+**Consequence**
+
+- Our own code to maintain and test, but no network, key, or failure mode.
+- Ignores elevation and terrain (a minute or two) — irrelevant to a 1-hour ramp.
+- US-only, and the holiday "kinds" are behavioural guesses, not data.
+- <!-- Daniel: why compute rather than call an API here, when we DO call NWS? -->
