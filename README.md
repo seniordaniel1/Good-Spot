@@ -100,6 +100,21 @@ curl "http://localhost:8080/courts/1/weather"
 curl "http://localhost:8080/courts/1/weather?at=2026-12-08T18:00:00-05:00"
 ```
 
+### Busyness and "best court" (session 4)
+
+```
+# One court, with every signal that went into its score
+curl "http://localhost:8080/courts/1/busyness?at=2026-12-12T10:00:00-05:00"
+
+# Best courts near a point at a time, quiet-and-close first
+curl "http://localhost:8080/courts/best?lat=40.8584&lng=-74.1638&at=2026-12-12T10:00:00-05:00"
+```
+
+`at` is ISO-8601 with an offset (URL-encode `+` as `%2B`); omit it for "now".
+`/courts/best` also takes `radiusKm` (default 15, max 100) and `limit`
+(default 10, max 50). Signal weights, ranking weights and the time zone are in
+`application.yml` under `goodspot.signals` and `goodspot.ranking`.
+
 Every datasource value is an environment variable with a local default
 (`SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD`), so the same build runs
 against RDS without a code change. Copy `.env.example` to `.env` to change the

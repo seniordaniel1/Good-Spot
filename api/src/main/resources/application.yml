@@ -46,6 +46,36 @@ goodspot:
     min-request-interval: 500ms
     max-rate-limit-wait: 2s
 
+  # Busyness signals (session 4). Each weight is the most that signal can move
+  # the score away from the neutral 0.5; see BusynessScorer. All of these are
+  # judgement calls with no field data behind them yet (that is v2), which is
+  # why they are configuration and not code. Rationale: docs/sessions/session-4.md.
+  signals:
+    # All seeded courts are in New Jersey. Day-of-week, hour and holiday are
+    # read on this wall clock.
+    zone: America/New_York
+    # Biggest single factor at full strength: dark, unlit outdoor court.
+    daylight-weight: 0.40
+    # The baseline weekly rhythm.
+    day-time-weight: 0.35
+    # Wind/rain/cold. Mostly pushes down.
+    weather-weight: 0.30
+    holiday-weight: 0.25
+    # A forecast older than nws.forecast-ttl (served while NWS is failing).
+    stale-weather-confidence: 0.6
+
+  # Ranking for GET /courts/best (session 4). Only the ratio of the two
+  # weights matters. 0.7 / 0.3: a quiet court a bit farther away beats a
+  # packed one next door -- the whole point of the product. Recorded in
+  # docs/DECISIONS.md (ADR-007).
+  ranking:
+    busyness-weight: 0.7
+    distance-weight: 0.3
+    default-radius-km: 15
+    max-radius-km: 100
+    default-limit: 10
+    max-limit: 50
+
 management:
   endpoints:
     web:
