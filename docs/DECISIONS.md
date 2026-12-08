@@ -331,3 +331,45 @@ app's backend any more, it's a product with its own versioning.
 - Ignores elevation and terrain (a minute or two) — irrelevant to a 1-hour ramp.
 - US-only, and the holiday "kinds" are behavioural guesses, not data.
 - <!-- Daniel: why compute rather than call an API here, when we DO call NWS? -->
+
+---
+
+## ADR-009: Unit-test strategy — hand-computed numbers, fakes over mocks, mocks only for glue
+
+- **Date:** 2026-12-08
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 5: unit tests for scoring and ranking. CLAUDE.md makes testing
+  first-class and forbids mocking Postgres in integration tests (session 6).
+- The scorer and ranker are pure functions; `BusynessService` and
+  `BestCourtsService` are thin glue around them.
+
+**Options**
+
+- Expected values: hand-computed with the arithmetic in a comment ← chosen /
+  "snapshot" whatever the code currently returns (locks in bugs) /
+  property-style checks only (e.g. "score stays in 0..1"), which miss wrong formulas.
+- Test doubles for `Signal`: Mockito mocks / small hand-written fakes ← chosen
+  (a three-method interface; a fake reads like the behaviour it stands in for).
+- `BestCourtsService`: Mockito for the repository and busyness service ← chosen,
+  because those are concrete classes with I/O, and this test only checks wiring /
+  a Spring context with a real database (that is session 6's job, not a unit test).
+
+**Choice**
+
+- Pure core tested directly with worked numbers; fakes for interfaces; Mockito
+  only at the I/O boundary of the glue class.
+- Tests checked by mutation: 15 deliberate one-line bugs in the production
+  code, each caught by at least one test (see session-5.md).
+
+**Consequence**
+
+- Changing a weight or formula on purpose means updating worked numbers in
+  tests. That is intended: the tests document the model.
+- Mocks in `BestCourtsServiceTest` can drift from the real repository's
+  behaviour. Session 6's Testcontainers tests are the guard against that.
+- No coverage tool yet, so no coverage percentage anywhere (CLAUDE.md: no
+  invented numbers). JaCoCo could be added in CI (session 9) if you want one.
+- <!-- Daniel: why are fakes better than mocks for Signal but not for CourtRepository? -->
