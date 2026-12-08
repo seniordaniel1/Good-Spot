@@ -127,8 +127,22 @@ local credentials; `.env` is read by Docker Compose and is gitignored.
 
 ## Testing
 
-<!-- Session 5 / 6. Unit tests for scoring and ranking; Testcontainers
-     integration tests against real Postgres. -->
+Run everything with `cd api && ./mvnw verify`. Until session 6 replaces it,
+`ApiApplicationTests` starts the full app and needs Postgres up
+(`docker compose up -d`); every other test runs without it.
+
+**Unit tests** (no database, no network) cover the parts that hold the logic:
+
+- Signals, sun times and holidays (`busyness/signal/*Test`).
+- The scorer, the score levels and the reading's range checks
+  (`BusynessScorerTest`, `BusynessScoreLevelTest`, `BusynessSignalTest`).
+  Expected values are worked out by hand in a comment next to each assertion.
+- `BusynessService`: a signal that throws becomes "unavailable" and the request
+  still scores; signals see the court's local clock.
+- The ranker and `BestCourtsService`: quiet-but-farther beats packed-next-door,
+  only the weight ratio matters, ties are deterministic, the limit is applied.
+
+<!-- Session 6: Testcontainers integration tests against real Postgres. -->
 
 ## Roadmap
 
