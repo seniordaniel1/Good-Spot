@@ -127,11 +127,21 @@ local credentials; `.env` is read by Docker Compose and is gitignored.
 
 ## Testing
 
-Run everything with `cd api && ./mvnw verify`. Until session 6 replaces it,
-`ApiApplicationTests` starts the full app and needs Postgres up
-(`docker compose up -d`); every other test runs without it.
+Two commands, two kinds of test:
 
-**Unit tests** (no database, no network) cover the parts that hold the logic:
+```
+cd api
+./mvnw test     # unit tests only: no Docker, no database, a few seconds
+./mvnw verify   # unit tests + integration tests: needs Docker running
+```
+
+`verify` does **not** need `docker compose up`. The integration tests start
+their own throwaway Postgres 16 in Docker (Testcontainers), run the Flyway
+migrations on it, and remove it afterwards. Docker Desktop just has to be
+running. The first run downloads the `postgres:16-alpine` image.
+
+**Unit tests** (`*Test`, run by Maven Surefire) cover the parts that hold the
+logic:
 
 - Signals, sun times and holidays (`busyness/signal/*Test`).
 - The scorer, the score levels and the reading's range checks
@@ -142,7 +152,17 @@ Run everything with `cd api && ./mvnw verify`. Until session 6 replaces it,
 - The ranker and `BestCourtsService`: quiet-but-farther beats packed-next-door,
   only the weight ratio matters, ties are deterministic, the limit is applied.
 
-<!-- Session 6: Testcontainers integration tests against real Postgres. -->
+**Integration tests** (`*IT`, run by Maven Failsafe during `verify`) run the
+whole app against real Postgres. Only the National Weather Service is faked:
+
+- `MigrationIT`: migrations apply to an empty database, the four seed courts
+  exist, and the CHECK constraints reject bad rows.
+- `CourtRepositoryIT`: the bounding-box + haversine SQL, including exact radius
+  edges, high latitude, the antimeridian and tie order.
+- `WeatherCacheRepositoryIT`, `WeatherServiceIT`: the weather cache tables,
+  upsert-and-replace, and falling back to a stale cached forecast when NWS is down.
+- `CourtsApiIT`, `ApiApplicationIT`: the HTTP endpoints end to end (JSON shape,
+  404, 400, lower confidence when NWS is down) and the health check.
 
 ## Roadmap
 
