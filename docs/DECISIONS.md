@@ -373,3 +373,56 @@ app's backend any more, it's a product with its own versioning.
 - No coverage tool yet, so no coverage percentage anywhere (CLAUDE.md: no
   invented numbers). JaCoCo could be added in CI (session 9) if you want one.
 - <!-- Daniel: why are fakes better than mocks for Signal but not for CourtRepository? -->
+
+## ADR-010: Integration tests — one shared Testcontainers Postgres, real everything except NWS
+
+- **Date:** 2026-12-09
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 6. CLAUDE.md: integration tests use Testcontainers against real
+  Postgres, not mocks. The SQL (haversine, NUMERIC keys, TIMESTAMPTZ, upsert,
+  CHECK constraints) is exactly what unit tests and mocks cannot check.
+- `./mvnw verify` previously needed `docker compose up` first
+  (`ApiApplicationTests` connected to the Compose database).
+
+**Options**
+
+- Test database: real Postgres in Docker via Testcontainers ← chosen /
+  H2 in-memory "Postgres mode" (different SQL engine; would not run our
+  `asin`/`LEAST`/`ON CONFLICT` the same way, and CLAUDE.md rules it out) /
+  the developer's Compose Postgres (shared state, has to be started by hand,
+  not available in CI).
+- Container lifecycle: `@Bean @ServiceConnection` in a `@TestConfiguration`,
+  shared through one base class ← chosen (one container per Spring context,
+  and every IT shares the same context) / a `static @Container` field per test
+  class (one container per class, slower) / Testcontainers "reusable"
+  containers (survive between runs, but leak state and need opt-in config).
+- Test isolation: `@Transactional` rollback per test ← chosen / delete or
+  truncate tables after each test / a fresh container per class.
+- NWS: Mockito `@MockitoBean NwsClient` ← chosen / WireMock HTTP server (would
+  be a new dependency; NwsClient's HTTP is already covered by `NwsClientTest`) /
+  the real api.weather.gov (flaky, and against NWS's request to not hammer it).
+- Where ITs run: Maven Failsafe on `*IT` classes in `verify` ← chosen /
+  everything in Surefire (`./mvnw test` would then need Docker).
+
+**Choice**
+
+- One `postgres:16-alpine` container (same image as Compose) for the whole
+  IT suite, Flyway migrating it from empty, `@Transactional` rollback, NWS
+  mocked, Failsafe for `*IT`.
+
+**Consequence**
+
+- `./mvnw verify` needs Docker running (locally and in CI). GitHub's
+  ubuntu runners have Docker, so session 9 can run these as-is.
+- `@Transactional` rollback means a test never sees a real COMMIT. A bug that
+  only shows at commit time (a deferred constraint, or two transactions
+  racing) would not be caught. None exist today; revisit if they do.
+- The in-memory NWS backoff map lives in the shared context, so ITs set
+  `failure-backoff=0s`. Backoff itself is covered only by unit tests.
+- One shared context means a test that changes app state outside the
+  database (caches, mocks not reset) could affect another. Mockito resets the
+  `NwsClient` mock after each test.
+- <!-- Daniel: why roll back instead of truncating tables? When would you switch? -->
