@@ -115,6 +115,22 @@ curl "http://localhost:8080/courts/best?lat=40.8584&lng=-74.1638&at=2026-12-12T1
 (default 10, max 50). Signal weights, ranking weights and the time zone are in
 `application.yml` under `goodspot.signals` and `goodspot.ranking`.
 
+### Errors
+
+Every error response is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+problem-details JSON (`Content-Type: application/problem+json`):
+
+```
+curl -i "http://localhost:8080/courts/999/busyness"     # 404, "courtId": 999
+curl -i "http://localhost:8080/courts?lat=95&lng=-74"   # 400, "errors": [{"parameter": "lat", ...}]
+```
+
+Unknown court is 404. A bad, missing or unparseable parameter is 400 with an
+`errors` list naming each parameter. Postgres unreachable is 503. Anything
+unexpected is 500 with a generic message (the detail goes to the log). NWS
+being down is **not** an error: busyness and ranking still return 200, with
+lower confidence. See `ApiExceptionHandler` and `docs/sessions/session-7.md`.
+
 Every datasource value is an environment variable with a local default
 (`SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD`), so the same build runs
 against RDS without a code change. Copy `.env.example` to `.env` to change the
@@ -163,6 +179,12 @@ whole app against real Postgres. Only the National Weather Service is faked:
   upsert-and-replace, and falling back to a stale cached forecast when NWS is down.
 - `CourtsApiIT`, `ApiApplicationIT`: the HTTP endpoints end to end (JSON shape,
   404, 400, lower confidence when NWS is down) and the health check.
+- `ErrorResponsesIT`: every error response (404, 400, 405, 500) in the
+  problem-details format, and NWS failures leaving busyness at 200.
+
+`ApiExceptionHandlerTest` (a unit test) covers the cases an integration test
+can't trigger on demand: database unreachable (503) and an unexpected bug (500
+without leaking the exception message).
 
 ## Roadmap
 

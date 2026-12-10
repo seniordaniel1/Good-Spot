@@ -10,18 +10,14 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
-import org.springframework.http.HttpStatus;
-import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/courts")
-@Validated
 public class CourtController {
 
     /** Refuse absurd radii outright rather than scanning the table for them. */
@@ -47,6 +43,11 @@ public class CourtController {
      *
      * Out-of-range coordinates or a non-positive radius are the caller's
      * mistake, so they fail validation and return 400.
+     *
+     * The constraint annotations below are checked by Spring MVC's built-in
+     * method validation. There is deliberately no @Validated on this class:
+     * that would swap in proxy-based validation, whose exception maps to 500
+     * instead of 400. See ApiExceptionHandler.
      */
     @GetMapping
     public List<NearbyCourt> near(
@@ -66,8 +67,7 @@ public class CourtController {
      *
      * at is ISO-8601 with an offset, e.g. 2026-12-06T18:00:00-05:00. Omitted
      * means now. NWS being down is NOT an error here: the response is still
-     * 200, with status STALE or UNAVAILABLE. Unknown court is 404 (session 7
-     * replaces this one-off with consistent error handling).
+     * 200, with status STALE or UNAVAILABLE. Unknown court is 404.
      */
     @GetMapping("/{id}/weather")
     public WeatherReport weather(
@@ -76,7 +76,7 @@ public class CourtController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime at
     ) {
         Court court = courts.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No court with id " + id));
+                .orElseThrow(() -> new CourtNotFoundException(id));
         Instant when = at == null ? clock.instant() : at.toInstant();
         return weather.forecastAt(court.lat(), court.lng(), when);
     }
