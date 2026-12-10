@@ -426,3 +426,55 @@ app's backend any more, it's a product with its own versioning.
   database (caches, mocks not reset) could affect another. Mockito resets the
   `NwsClient` mock after each test.
 - <!-- Daniel: why roll back instead of truncating tables? When would you switch? -->
+
+---
+
+## ADR-011: Error handling — RFC 9457 problem details from one central handler
+
+- **Date:** 2026-12-10
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 7. Each controller built its own 404 with `ResponseStatusException`.
+  `BestCourtsController` built its own 400s. Annotation-validated parameters
+  went through class-level `@Validated`, which (per the Spring docs) uses
+  AOP-proxy validation and throws `ConstraintViolationException`. Nothing
+  mapped that, so it became a 500.
+- CLAUDE.md: a failing data source lowers confidence and must not fail the
+  request.
+
+**Options**
+
+- Error body: RFC 9457 problem details (`ProblemDetail`) ← chosen / a custom
+  `{error, code}` JSON / Spring Boot's default `/error` body.
+- Where mapping lives: one `@RestControllerAdvice` extending
+  `ResponseEntityExceptionHandler` ← chosen / `ResponseStatusException` in
+  each controller / `@ResponseStatus` on each exception class.
+- Parameter validation: Spring MVC built-in method validation (no
+  class-level `@Validated`) ← chosen / keep `@Validated` and add a
+  `ConstraintViolationException` handler.
+- Database unreachable: 503 ← chosen / 500 like any other failure.
+
+**Choice**
+
+- Domain exceptions (`CourtNotFoundException`, `InvalidRequestParameterException`)
+  that don't know HTTP, mapped in `ApiExceptionHandler`. 404 + `courtId`,
+  400 + `errors[]`, 503 for connection-level database failures, 500 for
+  everything else. 5xx bodies never contain exception text.
+- NWS failures stay out of this layer: degraded in `WeatherService` /
+  `BusynessService`.
+
+**Consequence**
+
+- One place answers "what can this API return?". The Angular client
+  (session 10) parses one error shape.
+- A reader of a controller sees `throw new CourtNotFoundException(id)`, not
+  the status code, so you have to know the advice exists.
+- Errors raised in servlet filters bypass the advice and get Boot's `/error`
+  body. There are no custom filters today. Revisit if one is added (e.g. v2
+  API keys).
+- The 503/500 split depends on Spring's exception translation classifying
+  connection failures as `DataAccessResourceFailureException`. A new failure
+  type that slips through shows up as a 500, which is the safe direction.
+- <!-- Daniel: why 503 for the database but 200-with-lower-confidence for NWS? -->
