@@ -3,8 +3,9 @@
 Finds the best pickleball court to go to right now — factoring in how busy it's
 likely to be, not just how close it is.
 
-> **Status: in development.** Nothing below is built yet. This README is filled
-> in as the project is built; see the Roadmap.
+> **Status: in development.** The API runs locally (in Docker or from the
+> IDE); the web front end and AWS deployment are not built yet. This README is
+> filled in as the project is built; see the Roadmap.
 
 ## The problem
 
@@ -39,24 +40,32 @@ how to delete it.
 
 ## Running locally
 
-Requires Docker, Java 21 and a JDK on PATH. Maven comes from the wrapper.
+### Everything in containers (one command)
 
-Start Postgres:
-
-```
-docker compose up -d
-```
-
-Run the API:
+Requires only [Docker](https://docs.docker.com/get-docker/) (Docker Desktop on
+Windows/macOS). No JDK needed.
 
 ```
-cd api && ./mvnw spring-boot:run
+docker compose up --build
 ```
 
-Confirm the app is connected to the database -- `db` must be `UP`:
+This starts Postgres, builds the API image from `api/Dockerfile` and runs it.
+The API waits for Postgres to be healthy, runs the Flyway migrations, and
+listens on http://localhost:8080. The first build downloads Maven and every
+dependency, so it is slow; later builds reuse a local cache.
+
+Check it from another terminal -- `db` must be `UP`:
 
 ```
 curl http://localhost:8080/actuator/health
+```
+
+Or run the smoke test, which builds, starts, waits for both containers to be
+healthy and checks health, seeded courts, scoring, the 404 path, the non-root
+user and that Actuator exposes nothing extra (Git Bash on Windows):
+
+```
+scripts/smoke-test.sh
 ```
 
 Stop and keep your data:
@@ -67,6 +76,18 @@ docker compose down
 
 `docker compose down -v` also deletes the `pgdata` volume, resetting the
 database to empty.
+
+### API from your IDE, Postgres in Docker (day-to-day development)
+
+Requires Docker, and Java 21 on PATH. Maven comes from the wrapper.
+
+```
+docker compose up -d db
+cd api && ./mvnw spring-boot:run
+```
+
+Starting only `db` leaves host port 8080 free for the app you run yourself.
+If the `api` container is already running, `docker compose stop api` first.
 
 ### A note on ports
 
@@ -88,7 +109,9 @@ export NWS_USER_AGENT="GoodSpot/0.1 (you@example.com)"
 $env:NWS_USER_AGENT = "GoodSpot/0.1 (you@example.com)"
 ```
 
-Without it the default names the app and this repository. Forecasts are cached
+When the API runs in Docker (`docker compose up`), set it in `.env` instead
+(see `.env.example`); Compose passes it to the container. Without it the
+default names the app and this repository. Forecasts are cached
 in Postgres (`weather_location`, `weather_hour`) for an hour. If NWS is down
 the API still answers, from older cached data or with weather marked
 `UNAVAILABLE`.
