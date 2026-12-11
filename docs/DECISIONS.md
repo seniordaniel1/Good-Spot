@@ -478,3 +478,61 @@ app's backend any more, it's a product with its own versioning.
   connection failures as `DataAccessResourceFailureException`. A new failure
   type that slips through shows up as a 500, which is the safe direction.
 - <!-- Daniel: why 503 for the database but 200-with-lower-confidence for NWS? -->
+
+---
+
+## ADR-012: Container image — multi-stage build, layered jar, non-root JRE
+
+- **Date:** 2026-12-11
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 8. CLAUDE.md: "everything runs locally via `docker compose up`",
+  and the definition of done is one command from a clean clone. Until now
+  the API needed a local JDK.
+- The same image is what ECR stores and EC2 runs (sessions 13, 16), so
+  push/pull size and container security carry over to AWS.
+- Learning Docker is an explicit v1 goal. A tool that hides the Dockerfile
+  routes around it.
+
+**Options**
+
+- How the jar gets built: multi-stage Dockerfile that compiles inside Docker
+  ← chosen / copy a host-built jar / Buildpacks (`spring-boot:build-image`) /
+  Jib.
+- Runtime base: `eclipse-temurin:21-jre-noble` ← chosen / JDK image /
+  Alpine JRE / distroless Java.
+- Jar layout: Spring Boot layered extract, one `COPY` per layer ← chosen /
+  the fat jar as one file.
+- User: dedicated non-root uid 10001 ← chosen / default root.
+- Health: `HEALTHCHECK` on `/actuator/health` in the image ← chosen / only
+  in Compose / none.
+- Base image pinning: by tag ← chosen / by digest.
+
+**Choice**
+
+- Three stages (build → extract → runtime). Only the JRE and the extracted
+  layers ship. Tests are skipped inside `docker build` (`-DskipTests`); they
+  run in CI.
+- Runs as uid 10001 with read-only, root-owned app files.
+- Heap capped at 75% of container memory via `JAVA_TOOL_OPTIONS`.
+- Compose `api` service waits for a healthy `db` and gets `db:5432` and the
+  credentials from environment variables.
+
+**Consequence**
+
+- A clean clone needs only Docker. The runtime image has no compiler, no
+  Maven and no source.
+- Code-only deploys move only the application layer.
+- In CI the code compiles twice (tests, then the image). Acceptable until
+  measured otherwise; session 16 could feed the CI jar into the image.
+- An image can be built from untested code. Session 16's test → build → push
+  order is what prevents shipping one.
+- Tag pinning means rebuilds pick up base-image patches, but two builds of
+  the same commit can differ. Digest pinning + an update bot is the
+  reproducible alternative.
+- Docker restarts on exit, not on `unhealthy`. Something else has to act on
+  the healthcheck in production (revisit in session 13).
+- <!-- Daniel: why not distroless, and what would make you switch? -->
+- <!-- Daniel: what's the risk of running the container as root on EC2? -->
