@@ -16,8 +16,11 @@ name: CI
 on:
   # Every branch, so a broken commit is caught before a PR exists.
   push:
-  # PRs into main. For a PR from a branch in this repo this repeats the push
-  # run; it matters for PRs from forks, which never trigger `push` here.
+  # PRs into main. Only needed for PRs from forks (the repo is public), which
+  # never trigger `push` here. A PR from a branch in this repo is already
+  # tested by its push run, so the jobs skip it (see `if:` on each job).
+  # `pull_request` (not `pull_request_target`) runs fork code with a
+  # read-only token and no secrets, which is the safe choice.
   pull_request:
     branches: [main]
   # A "Run workflow" button in the Actions tab, for re-running by hand.
@@ -38,6 +41,8 @@ concurrency:
 jobs:
   test:
     name: Build and test (./mvnw verify)
+    # Skip the duplicate: a same-repo PR's commits were already tested on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     # GitHub-hosted Ubuntu VM. It has Docker running, which Testcontainers
     # needs to start its throwaway Postgres for the *IT tests.
     runs-on: ubuntu-latest
@@ -86,6 +91,8 @@ jobs:
     # Only after the tests pass: a broken build would fail here too, with a
     # less useful error.
     needs: test
+    # Skip the duplicate: a same-repo PR's commits were already tested on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
