@@ -50,12 +50,12 @@ echo "Checking the running API at ${BASE_URL}"
 
 # 1. Health: the app is up AND its database check passes, which proves the
 #    container reached Postgres at db:5432 with the Compose-supplied credentials.
-health="$(curl -s "${BASE_URL}/actuator/health" || true)"
-if [[ "$health" == *'"status":"UP"'* && "$health" == *'"db":{"status":"UP"'* ]]; then
-  pass "GET /actuator/health is UP, including db"
-else
-  fail "GET /actuator/health -> ${health:-<no response>}"
-fi
+#    Checked by HTTP status, not by matching the JSON text: Actuator answers
+#    503 when the overall status or a component is DOWN, and 200 when UP.
+#    (Session 9: the first CI run failed here because an earlier string match
+#    assumed "status" came before "details" in the db object. It doesn't.)
+expect_status /actuator/health 200
+expect_status /actuator/health/db 200
 
 # 2. Flyway ran inside the container: the seeded courts are queryable.
 #    Point: central Clifton, NJ. All four seed courts are within 15 km.
