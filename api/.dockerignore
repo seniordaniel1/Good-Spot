@@ -1,0 +1,23 @@
+# Files Docker does NOT send to the build (the "build context").
+# Smaller context = faster builds; and nothing local leaks into the image.
+
+# Build output from local runs. The image builds its own jar from source.
+target/
+
+# IDE and OS files
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.DS_Store
+Thumbs.db
+
+# Never send local secrets to a build, even by accident.
+.env
+.env.*
+
+# The image is defined by these; changing them shouldn't bust the cache.
+Dockerfile
+.dockerignore

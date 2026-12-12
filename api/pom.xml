@@ -72,6 +72,28 @@
 			<artifactId>spring-boot-starter-webmvc-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+
+		<!-- Session 6: integration tests against a real, throwaway Postgres in
+		     Docker. No versions: Spring Boot's dependency management pins
+		     Testcontainers, so it moves in step with the Boot version.
+		     spring-boot-testcontainers provides @ServiceConnection (wires the
+		     container's JDBC URL/user/password into the DataSource);
+		     testcontainers-postgresql provides PostgreSQLContainer. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-testcontainers</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<build>
@@ -79,6 +101,27 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+			<!-- Two test phases (session 6):
+			       ./mvnw test    -> Surefire runs *Test classes: unit tests,
+			                         no Docker, seconds.
+			       ./mvnw verify  -> also runs Failsafe on *IT classes:
+			                         integration tests, need Docker.
+			     Failsafe's verify goal fails the build AFTER integration-test
+			     has finished, so a failing IT still stops the build but never
+			     leaves the run half-done. Spring Boot's parent already
+			     configures this plugin; declaring it here switches it on. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-failsafe-plugin</artifactId>
+				<executions>
+					<execution>
+						<goals>
+							<goal>integration-test</goal>
+							<goal>verify</goal>
+						</goals>
+					</execution>
+				</executions>
 			</plugin>
 		</plugins>
 	</build>

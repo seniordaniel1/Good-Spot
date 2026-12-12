@@ -1,0 +1,115 @@
+# Continuous integration (session 9).
+#
+# Every push, on every branch, gets the same two questions answered by a clean
+# machine that has never seen this repo before:
+#   1. test       -- does the code compile and do all tests pass, including
+#                    the Testcontainers integration tests against real Postgres?
+#   2. container  -- does the Docker image build, and does the stack started by
+#                    `docker compose up` actually serve requests?
+# A red X on the commit or PR means one of those answers is "no".
+#
+# Deploying (push to ECR, pull on EC2) is session 16 and is deliberately not
+# here: CI proves a commit is good; CD ships it.
+
+name: CI
+
+on:
+  # Every branch, so a broken commit is caught before a PR exists.
+  push:
+  # PRs into main. Only needed for PRs from forks (the repo is public), which
+  # never trigger `push` here. A PR from a branch in this repo is already
+  # tested by its push run, so the jobs skip it (see `if:` on each job).
+  # `pull_request` (not `pull_request_target`) runs fork code with a
+  # read-only token and no secrets, which is the safe choice.
+  pull_request:
+    branches: [main]
+  # A "Run workflow" button in the Actions tab, for re-running by hand.
+  workflow_dispatch:
+
+# Least privilege for the GITHUB_TOKEN every job receives. CI only reads the
+# code; nothing here writes to the repo, packages or deployments.
+permissions:
+  contents: read
+
+# One run per branch at a time. A new push to the same branch cancels the run
+# still going for the previous commit: only the newest commit's result matters,
+# and it saves runner minutes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (./mvnw verify)
+    # Skip the duplicate: a same-repo PR's commits were already tested on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    # GitHub-hosted Ubuntu VM. It has Docker running, which Testcontainers
+    # needs to start its throwaway Postgres for the *IT tests.
+    runs-on: ubuntu-latest
+    # A hung test should fail the run, not burn the 6-hour default.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21 (Temurin) with a Maven cache
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          # Caches ~/.m2/repository, keyed on a hash of pom.xml. The first run
+          # downloads every dependency; later runs restore them in seconds
+          # until pom.xml changes.
+          cache: maven
+          cache-dependency-path: api/pom.xml
+
+      # verify = compile -> Surefire unit tests (*Test) -> package the jar ->
+      # Failsafe integration tests (*IT, real Postgres via Testcontainers).
+      # -B: batch mode, no interactive prompts or progress-bar noise in logs.
+      # -ntp: don't print every dependency download.
+      - name: Build and run all tests
+        run: ./mvnw -B -ntp verify
+
+      # When a test fails, the log shows the failure but the full XML/TXT
+      # reports (stack traces, captured stdout) are easier to read as files.
+      # Downloadable from the run's Summary page for 7 days.
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            api/target/surefire-reports/
+            api/target/failsafe-reports/
+          retention-days: 7
+
+  container:
+    name: Image builds and stack serves (smoke test)
+    # Only after the tests pass: a broken build would fail here too, with a
+    # less useful error.
+    needs: test
+    # Skip the duplicate: a same-repo PR's commits were already tested on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      # The same script you run locally (session 8): docker compose up --build
+      # --wait, then six checks from outside the container. No .env file
+      # exists here, so Compose uses the throwaway defaults in
+      # docker-compose.yml -- no secrets are needed or used.
+      - name: Build the image, start the stack, run the smoke checks
+        run: scripts/smoke-test.sh
+
+      - name: Show container logs
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v

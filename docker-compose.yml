@@ -18,9 +18,9 @@ services:
     ports:
       # hostPort:containerPort. Host side is 5433, not 5432, because a native
       # PostgreSQL 18 Windows service owns 5432 on this machine. The container
-      # still listens on 5432 internally -- only the host side moved. Once the
-      # API runs in a container too it will reach Postgres at db:5432 over the
-      # Compose network and ignore this mapping entirely.
+      # still listens on 5432 internally -- only the host side moved. The API
+      # container (below) reaches Postgres at db:5432 over the Compose network
+      # and ignores this mapping; it is for ./mvnw runs and GUI clients.
       - "5433:5432"
     volumes:
       # Named volume, managed by Docker. Data survives `docker compose down`.
@@ -34,6 +34,37 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # The Spring Boot API, built from api/Dockerfile (session 8). With this,
+  # `docker compose up` from a clean clone runs the whole backend; only
+  # Docker is needed, not a JDK.
+  api:
+    build:
+      context: ./api
+    # Name for the locally built image. ECR gets its own name in session 13.
+    image: goodspot-api:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        # Wait for pg_isready, not just "container started". Otherwise Flyway
+        # runs before Postgres accepts connections and the app exits.
+        condition: service_healthy
+    environment:
+      # Inside the Compose network, Postgres is reachable by its service name
+      # on its container port: db:5432. localhost:5433 would point at the API
+      # container itself. These override the localhost defaults in
+      # application.yml -- the same mechanism RDS will use in session 13.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-goodspot}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-goodspot}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-goodspot}
+      # Must not be passed through empty: an empty variable counts as "set"
+      # and would replace application.yml's default with a blank User-Agent,
+      # which NWS rejects. So the default is repeated here.
+      NWS_USER_AGENT: ${NWS_USER_AGENT:-GoodSpot/0.1 (+https://github.com/seniordaniel1/good-spot)}
+    ports:
+      # Host 8080 -> container 8080. Stop any `./mvnw spring-boot:run` first;
+      # both want host port 8080.
+      - "8080:8080"
 
 volumes:
   pgdata:

@@ -1,10 +1,13 @@
 # GoodSpot
 
+[![CI](https://github.com/seniordaniel1/Good-Spot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/seniordaniel1/Good-Spot/actions/workflows/ci.yml)
+
 Finds the best pickleball court to go to right now — factoring in how busy it's
 likely to be, not just how close it is.
 
-> **Status: in development.** Nothing below is built yet. This README is filled
-> in as the project is built; see the Roadmap.
+> **Status: in development.** The API runs locally (in Docker or from the
+> IDE); the web front end and AWS deployment are not built yet. This README is
+> filled in as the project is built; see the Roadmap.
 
 ## The problem
 
@@ -39,24 +42,32 @@ how to delete it.
 
 ## Running locally
 
-Requires Docker, Java 21 and a JDK on PATH. Maven comes from the wrapper.
+### Everything in containers (one command)
 
-Start Postgres:
-
-```
-docker compose up -d
-```
-
-Run the API:
+Requires only [Docker](https://docs.docker.com/get-docker/) (Docker Desktop on
+Windows/macOS). No JDK needed.
 
 ```
-cd api && ./mvnw spring-boot:run
+docker compose up --build
 ```
 
-Confirm the app is connected to the database -- `db` must be `UP`:
+This starts Postgres, builds the API image from `api/Dockerfile` and runs it.
+The API waits for Postgres to be healthy, runs the Flyway migrations, and
+listens on http://localhost:8080. The first build downloads Maven and every
+dependency, so it is slow; later builds reuse a local cache.
+
+Check it from another terminal -- `db` must be `UP`:
 
 ```
 curl http://localhost:8080/actuator/health
+```
+
+Or run the smoke test, which builds, starts, waits for both containers to be
+healthy and checks health, seeded courts, scoring, the 404 path, the non-root
+user and that Actuator exposes nothing extra (Git Bash on Windows):
+
+```
+scripts/smoke-test.sh
 ```
 
 Stop and keep your data:
@@ -68,12 +79,82 @@ docker compose down
 `docker compose down -v` also deletes the `pgdata` volume, resetting the
 database to empty.
 
+### API from your IDE, Postgres in Docker (day-to-day development)
+
+Requires Docker, and Java 21 on PATH. Maven comes from the wrapper.
+
+```
+docker compose up -d db
+cd api && ./mvnw spring-boot:run
+```
+
+Starting only `db` leaves host port 8080 free for the app you run yourself.
+If the `api` container is already running, `docker compose stop api` first.
+
 ### A note on ports
 
 Postgres is published on host port **5433**, not the usual 5432, because the
 development machine already runs a native PostgreSQL service on 5432. The
 container listens on 5432 internally; only the host side moved. Point any GUI
 client at `localhost:5433`, database `goodspot`, user `goodspot`.
+
+### Weather (National Weather Service)
+
+The API calls the free, keyless [NWS API](https://www.weather.gov/documentation/services-web-api)
+for hourly forecasts. NWS requires a `User-Agent` that identifies the app and
+a way to contact you. Set your own before running:
+
+```
+# macOS / Linux / Git Bash
+export NWS_USER_AGENT="GoodSpot/0.1 (you@example.com)"
+# PowerShell
+$env:NWS_USER_AGENT = "GoodSpot/0.1 (you@example.com)"
+```
+
+When the API runs in Docker (`docker compose up`), set it in `.env` instead
+(see `.env.example`); Compose passes it to the container. Without it the
+default names the app and this repository. Forecasts are cached
+in Postgres (`weather_location`, `weather_hour`) for an hour. If NWS is down
+the API still answers, from older cached data or with weather marked
+`UNAVAILABLE`.
+
+Try it (court ids 1-4 are the seeded courts; `at` is optional, default now):
+
+```
+curl "http://localhost:8080/courts/1/weather"
+curl "http://localhost:8080/courts/1/weather?at=2026-12-08T18:00:00-05:00"
+```
+
+### Busyness and "best court" (session 4)
+
+```
+# One court, with every signal that went into its score
+curl "http://localhost:8080/courts/1/busyness?at=2026-12-12T10:00:00-05:00"
+
+# Best courts near a point at a time, quiet-and-close first
+curl "http://localhost:8080/courts/best?lat=40.8584&lng=-74.1638&at=2026-12-12T10:00:00-05:00"
+```
+
+`at` is ISO-8601 with an offset (URL-encode `+` as `%2B`); omit it for "now".
+`/courts/best` also takes `radiusKm` (default 15, max 100) and `limit`
+(default 10, max 50). Signal weights, ranking weights and the time zone are in
+`application.yml` under `goodspot.signals` and `goodspot.ranking`.
+
+### Errors
+
+Every error response is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+problem-details JSON (`Content-Type: application/problem+json`):
+
+```
+curl -i "http://localhost:8080/courts/999/busyness"     # 404, "courtId": 999
+curl -i "http://localhost:8080/courts?lat=95&lng=-74"   # 400, "errors": [{"parameter": "lat", ...}]
+```
+
+Unknown court is 404. A bad, missing or unparseable parameter is 400 with an
+`errors` list naming each parameter. Postgres unreachable is 503. Anything
+unexpected is 500 with a generic message (the detail goes to the log). NWS
+being down is **not** an error: busyness and ranking still return 200, with
+lower confidence. See `ApiExceptionHandler` and `docs/sessions/session-7.md`.
 
 Every datasource value is an environment variable with a local default
 (`SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD`), so the same build runs
@@ -87,8 +168,72 @@ local credentials; `.env` is read by Docker Compose and is gitignored.
 
 ## Testing
 
-<!-- Session 5 / 6. Unit tests for scoring and ranking; Testcontainers
-     integration tests against real Postgres. -->
+Two commands, two kinds of test:
+
+```
+cd api
+./mvnw test     # unit tests only: no Docker, no database, a few seconds
+./mvnw verify   # unit tests + integration tests: needs Docker running
+```
+
+`verify` does **not** need `docker compose up`. The integration tests start
+their own throwaway Postgres 16 in Docker (Testcontainers), run the Flyway
+migrations on it, and remove it afterwards. Docker Desktop just has to be
+running. The first run downloads the `postgres:16-alpine` image.
+
+**Unit tests** (`*Test`, run by Maven Surefire) cover the parts that hold the
+logic:
+
+- Signals, sun times and holidays (`busyness/signal/*Test`).
+- The scorer, the score levels and the reading's range checks
+  (`BusynessScorerTest`, `BusynessScoreLevelTest`, `BusynessSignalTest`).
+  Expected values are worked out by hand in a comment next to each assertion.
+- `BusynessService`: a signal that throws becomes "unavailable" and the request
+  still scores; signals see the court's local clock.
+- The ranker and `BestCourtsService`: quiet-but-farther beats packed-next-door,
+  only the weight ratio matters, ties are deterministic, the limit is applied.
+
+**Integration tests** (`*IT`, run by Maven Failsafe during `verify`) run the
+whole app against real Postgres. Only the National Weather Service is faked:
+
+- `MigrationIT`: migrations apply to an empty database, the four seed courts
+  exist, and the CHECK constraints reject bad rows.
+- `CourtRepositoryIT`: the bounding-box + haversine SQL, including exact radius
+  edges, high latitude, the antimeridian and tie order.
+- `WeatherCacheRepositoryIT`, `WeatherServiceIT`: the weather cache tables,
+  upsert-and-replace, and falling back to a stale cached forecast when NWS is down.
+- `CourtsApiIT`, `ApiApplicationIT`: the HTTP endpoints end to end (JSON shape,
+  404, 400, lower confidence when NWS is down) and the health check.
+- `ErrorResponsesIT`: every error response (404, 400, 405, 500) in the
+  problem-details format, and NWS failures leaving busyness at 200.
+
+`ApiExceptionHandlerTest` (a unit test) covers the cases an integration test
+can't trigger on demand: database unreachable (503) and an unexpected bug (500
+without leaking the exception message).
+
+### Continuous integration
+
+Every push to any branch runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+on a fresh GitHub-hosted Ubuntu machine:
+
+1. **Build and test**: `./mvnw -B -ntp verify` on JDK 21 (Temurin): unit
+   tests, then the Testcontainers integration tests (the runner has Docker).
+2. **Image builds and stack serves**: only if step 1 passed. Runs
+   `scripts/smoke-test.sh`, the same script you run locally: `docker compose up
+   --build --wait`, then checks the running API from outside.
+
+No secrets are used. Compose falls back to the throwaway defaults in
+`docker-compose.yml`. PRs from forks are tested through the `pull_request`
+trigger. PRs from branches in this repo skip it because their push run already
+covered the same commit. Results show as a check on each commit and PR, and in
+the repo's Actions tab. When a test fails, the Surefire/Failsafe reports can be
+downloaded from that run's summary page for 7 days.
+
+To get the same answer locally before pushing:
+
+```
+cd api && ./mvnw verify && cd .. && scripts/smoke-test.sh
+```
 
 ## Roadmap
 

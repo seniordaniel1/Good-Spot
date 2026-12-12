@@ -1,0 +1,18 @@
+{
+  "@context": ["https://geojson.org/geojson-ld/geojson-context.jsonld"],
+  "id": "https://api.weather.gov/points/40.8465,-74.1346",
+  "type": "Feature",
+  "geometry": { "type": "Point", "coordinates": [-74.1346, 40.8465] },
+  "properties": {
+    "@id": "https://api.weather.gov/points/40.8465,-74.1346",
+    "@type": "wx:Point",
+    "cwa": "OKX",
+    "gridId": "OKX",
+    "gridX": 26,
+    "gridY": 40,
+    "forecast": "https://api.weather.gov/gridpoints/OKX/26,40/forecast",
+    "forecastHourly": "https://api.weather.gov/gridpoints/OKX/26,40/forecast/hourly",
+    "forecastGridData": "https://api.weather.gov/gridpoints/OKX/26,40",
+    "timeZone": "America/New_York"
+  }
+}
