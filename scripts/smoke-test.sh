@@ -50,11 +50,15 @@ echo "Checking the running API at ${BASE_URL}"
 
 # 1. Health: the app is up AND its database check passes, which proves the
 #    container reached Postgres at db:5432 with the Compose-supplied credentials.
+#    The db component is read from its own path, /actuator/health/db, rather
+#    than pattern-matched inside the full document: Jackson writes "details"
+#    before "status", so key order is not something to match on.
 health="$(curl -s "${BASE_URL}/actuator/health" || true)"
-if [[ "$health" == *'"status":"UP"'* && "$health" == *'"db":{"status":"UP"'* ]]; then
+db_health="$(curl -s "${BASE_URL}/actuator/health/db" || true)"
+if [[ "$health" == *'"status":"UP"'* && "$db_health" == *'"status":"UP"'* ]]; then
   pass "GET /actuator/health is UP, including db"
 else
-  fail "GET /actuator/health -> ${health:-<no response>}"
+  fail "GET /actuator/health -> ${health:-<no response>}; /db -> ${db_health:-<no response>}"
 fi
 
 # 2. Flyway ran inside the container: the seeded courts are queryable.
