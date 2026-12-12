@@ -1,5 +1,7 @@
 # GoodSpot
 
+[![CI](https://github.com/seniordaniel1/Good-Spot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/seniordaniel1/Good-Spot/actions/workflows/ci.yml)
+
 Finds the best pickleball court to go to right now — factoring in how busy it's
 likely to be, not just how close it is.
 
@@ -208,6 +210,30 @@ whole app against real Postgres. Only the National Weather Service is faked:
 `ApiExceptionHandlerTest` (a unit test) covers the cases an integration test
 can't trigger on demand: database unreachable (503) and an unexpected bug (500
 without leaking the exception message).
+
+### Continuous integration
+
+Every push to any branch runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+on a fresh GitHub-hosted Ubuntu machine:
+
+1. **Build and test**: `./mvnw -B -ntp verify` on JDK 21 (Temurin): unit
+   tests, then the Testcontainers integration tests (the runner has Docker).
+2. **Image builds and stack serves**: only if step 1 passed. Runs
+   `scripts/smoke-test.sh`, the same script you run locally: `docker compose up
+   --build --wait`, then checks the running API from outside.
+
+No secrets are used. Compose falls back to the throwaway defaults in
+`docker-compose.yml`. PRs from forks are tested through the `pull_request`
+trigger. PRs from branches in this repo skip it because their push run already
+covered the same commit. Results show as a check on each commit and PR, and in
+the repo's Actions tab. When a test fails, the Surefire/Failsafe reports can be
+downloaded from that run's summary page for 7 days.
+
+To get the same answer locally before pushing:
+
+```
+cd api && ./mvnw verify && cd .. && scripts/smoke-test.sh
+```
 
 ## Roadmap
 

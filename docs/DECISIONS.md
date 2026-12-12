@@ -536,3 +536,54 @@ app's backend any more, it's a product with its own versioning.
   the healthcheck in production (revisit in session 13).
 - <!-- Daniel: why not distroless, and what would make you switch? -->
 - <!-- Daniel: what's the risk of running the container as root on EC2? -->
+
+---
+
+## ADR-013: CI — GitHub Actions running the full verify plus a container smoke test
+
+- **Date:** 2026-12-12
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 9. CLAUDE.md: GitHub Actions for CI/CD; testing is first-class;
+  definition of done includes "CI/CD green".
+- Until now nothing had been compiled outside a developer machine, and the
+  agent's environment can't reach Maven Central. Sessions 2–8 had never run.
+- The repo is public, so PRs can come from forks.
+
+**Options**
+
+- What CI runs: unit tests only / GitHub `services: postgres` + CI profile /
+  full `./mvnw verify` with Testcontainers on the runner ← chosen.
+- Image check: none until CD / `docker build` only / full
+  `scripts/smoke-test.sh` (Compose up + HTTP checks) ← chosen.
+- Job layout: one job / two parallel jobs / two jobs, smoke after tests ←
+  chosen.
+- Triggers: push to main + PRs / push on every branch + fork PRs only ←
+  chosen.
+- Action pinning: major tag (`@v5`) ← chosen / full commit SHA.
+
+**Choice**
+
+- `.github/workflows/ci.yml`: job `test` runs `./mvnw -B -ntp verify` on JDK
+  21 with the Maven cache. Job `container` runs the smoke test after it.
+- Token is `contents: read`. One run per branch, newer cancels older.
+  20-minute timeouts. Test reports uploaded on failure.
+
+**Consequence**
+
+- CI proves the same thing a clean clone would: it compiles, 155 unit + 49
+  integration tests pass, the image builds and serves (first green run
+  48975943889).
+- Every push pays for Postgres image pulls and two VM starts. Today's runs
+  took 35–45 s for tests and 52–57 s for the smoke job. Path filters once
+  `web/` exists, if it matters.
+- Tag-pinned actions trust their owners not to move the tag maliciously.
+  SHA pins + Dependabot is the hardening step.
+- CI doesn't block a merge by itself. That needs a ruleset on `main`
+  requiring these checks (a repo setting, left to Daniel).
+- Smoke tests now assert on HTTP status, not response text. First-run
+  lesson: the old check depended on JSON key order.
+- <!-- Daniel: why Testcontainers in CI rather than a services: container? -->
+- <!-- Daniel: what would you change before letting CI deploy (session 16)? -->
