@@ -587,3 +587,95 @@ app's backend any more, it's a product with its own versioning.
   lesson: the old check depended on JSON key order.
 - <!-- Daniel: why Testcontainers in CI rather than a services: container? -->
 - <!-- Daniel: what would you change before letting CI deploy (session 16)? -->
+
+---
+
+## ADR-014: How the browser reaches the API — same origin through a proxy, no CORS
+
+- **Date:** 2026-12-13
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 10. The Angular page runs on one origin (`localhost:4200` locally,
+  CloudFront later) and the API on another (`localhost:8080`, EC2 later).
+- Browsers block a page from reading responses from a different origin unless
+  that server sends CORS headers allowing it.
+- The API has no CORS configuration today and no authentication.
+
+**Options**
+
+- CORS on the API (`@CrossOrigin` / a `WebMvcConfigurer`) allowing the web
+  origin, with absolute API URLs in the web app.
+- Same origin locally: `ng serve` forwards `/courts` to `:8080`
+  (`proxy.conf.json`), and the web app uses relative URLs ← chosen for v1
+  locally.
+- Same origin when deployed: CloudFront routes `/courts*` to the EC2 origin
+  and everything else to S3 (proposed for session 14, not decided yet).
+
+**Choice**
+
+- Relative URLs (`/courts/best`) in `CourtsApi`; `proxy.conf.json` wired into
+  `angular.json`'s `serve` target. No CORS configuration on the API.
+
+**Consequence**
+
+- No CORS code to get wrong or to widen by accident (`allowedOrigins("*")`
+  is a common interview red flag). No preflight `OPTIONS` requests.
+- The proxy exists only in `ng serve`. A production build served any other
+  way needs something in front that does the same routing, so session 14 must
+  either add the CloudFront path behaviour or fall back to CORS on the API.
+- If a second consumer on another origin ever needs the API (a mobile app
+  doesn't; another website does), CORS comes back.
+- <!-- Daniel: explain in one sentence what CORS protects, and whom. -->
+- <!-- Daniel: which would you pick in session 14, and what does it cost? -->
+
+---
+
+## ADR-015: Web app structure and tests — one page, RxJS for requests, Vitest with fakes
+
+- **Date:** 2026-12-13
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 10: "minimal Angular page: ranked courts with busyness and
+  confidence". Angular latest stable, strict mode on. Testing is first-class.
+- Angular 22's CLI generates standalone components, zoneless change
+  detection, and Vitest (in jsdom) as the unit test runner.
+
+**Options**
+
+- State: plain subscribes setting fields / an NgRx-style store / a `Subject`
+  of searches piped through `switchMap` into a signal (`toSignal`) ← chosen.
+- Routing: Angular Router with one route / no router until a second page ←
+  chosen.
+- Ranking: re-sort or re-score in the browser / display the API's order
+  unchanged ← chosen.
+- Test runner: Vitest + jsdom (the CLI default) ← chosen / Karma + real
+  Chrome (deprecated by Angular) / Playwright end-to-end tests.
+- Test doubles: a mocking library / hand-written fakes ← chosen (same as
+  ADR-009 for the API).
+
+**Choice**
+
+- `CourtsApi` (HTTP + error wording), `Geolocator` (browser location as an
+  Observable), pure `format.ts` helpers, and one `BestCourts` component whose
+  results are a discriminated union: loading | loaded | failed.
+- `switchMap` cancels an in-flight request when a new search starts;
+  `catchError` inside it means one failure doesn't end the stream.
+- Strict TypeScript and `strictTemplates` set explicitly in `tsconfig.json`.
+
+**Consequence**
+
+- Ranking logic exists in exactly one place (the API), so the page can't
+  disagree with `GET /courts/best`.
+- The response type `BestCourt` is hand-copied from `BestCourtResponse`; a
+  renamed Java field breaks the page silently until a test catches it.
+  Generating types from the OpenAPI spec (session 17) removes this.
+- jsdom isn't a real browser: layout, the native date picker and real
+  geolocation aren't tested. An end-to-end test (Playwright) against the
+  running stack would cover them and is not in v1's plan.
+- No NgRx: one page with one request doesn't justify a store; revisit if
+  state is shared across pages.
+- <!-- Daniel: why switchMap and not mergeMap or concatMap here? -->
