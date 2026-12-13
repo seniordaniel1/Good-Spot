@@ -1,10 +1,12 @@
 # Continuous integration (session 9).
 #
-# Every push, on every branch, gets the same two questions answered by a clean
-# machine that has never seen this repo before:
+# Every push, on every branch, gets the same three questions answered by a
+# clean machine that has never seen this repo before:
 #   1. test       -- does the code compile and do all tests pass, including
 #                    the Testcontainers integration tests against real Postgres?
-#   2. container  -- does the Docker image build, and does the stack started by
+#   2. web        -- do the Angular tests pass and does the production build
+#                    succeed? (session 10; runs in parallel with `test`)
+#   3. container  -- does the Docker image build, and does the stack started by
 #                    `docker compose up` actually serve requests?
 # A red X on the commit or PR means one of those answers is "no".
 #
@@ -85,6 +87,42 @@ jobs:
             api/target/surefire-reports/
             api/target/failsafe-reports/
           retention-days: 7
+
+  # The Angular app (session 10). Runs in parallel with `test`: the two share
+  # no code, so neither has to wait for the other. Same rule as the Java side:
+  # the tests run, then the production build must succeed (it type-checks the
+  # templates in strict mode and enforces the bundle-size budgets).
+  web:
+    name: Web tests and production build
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Node 22 with an npm cache
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          # Caches ~/.npm keyed on the lockfile, like setup-java's Maven cache.
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # npm ci, not npm install: installs exactly what package-lock.json says
+      # and fails if package.json and the lockfile disagree.
+      - name: Install dependencies
+        run: npm ci
+
+      # Vitest in jsdom (a browser DOM implemented in Node), once, no watch.
+      - name: Unit and component tests
+        run: npm test -- --watch=false
+
+      - name: Production build
+        run: npm run build
 
   container:
     name: Image builds and stack serves (smoke test)

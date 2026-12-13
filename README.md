@@ -91,6 +91,27 @@ cd api && ./mvnw spring-boot:run
 Starting only `db` leaves host port 8080 free for the app you run yourself.
 If the `api` container is already running, `docker compose stop api` first.
 
+### The web app (Angular)
+
+Requires [Node.js](https://nodejs.org/) 22 LTS or newer, and the API running on
+port 8080 by either of the two ways above.
+
+```
+cd web
+npm ci          # first time, or after package-lock.json changes
+npm start       # http://localhost:4200
+```
+
+The page asks the API for the best courts near Clifton, NJ right now and lists
+them, best first, with each court's busyness and the confidence behind it.
+"Use my location" searches from the browser's position instead (the browser
+asks permission; the position is used for that one search and not stored).
+
+The browser only ever talks to `localhost:4200`. The dev server forwards any
+request under `/courts` to `http://localhost:8080` (see `web/proxy.conf.json`),
+so there is no cross-origin request and the API needs no CORS setup. If the API
+isn't running, the page says it can't reach it.
+
 ### A note on ports
 
 Postgres is published on host port **5433**, not the usual 5432, because the
@@ -211,6 +232,24 @@ whole app against real Postgres. Only the National Weather Service is faked:
 can't trigger on demand: database unreachable (503) and an unexpected bug (500
 without leaking the exception message).
 
+**Web tests** run with Vitest in jsdom (a browser DOM in Node, no real browser
+needed):
+
+```
+cd web
+npm test -- --watch=false
+```
+
+- `format.spec.ts`: percent, distance and confidence wording, including the
+  floating-point rounding edge (`0.285` → 29%).
+- `courts-api.spec.ts`: the HTTP call against Angular's `HttpTestingController`:
+  the exact URL and parameters, `at` always sent as UTC with `Z`, and every
+  failure (problem details, unreachable, non-JSON) turned into one sentence.
+- `best-courts.spec.ts`: the page with hand-written fakes for the API and the
+  browser's geolocation: loading, list in rank order, empty, error and
+  recovery, chosen time, "use my location", and invalid coordinates never
+  reaching the API.
+
 ### Continuous integration
 
 Every push to any branch runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
@@ -218,7 +257,10 @@ on a fresh GitHub-hosted Ubuntu machine:
 
 1. **Build and test**: `./mvnw -B -ntp verify` on JDK 21 (Temurin): unit
    tests, then the Testcontainers integration tests (the runner has Docker).
-2. **Image builds and stack serves**: only if step 1 passed. Runs
+2. **Web tests and production build**: in parallel with step 1. `npm ci`,
+   the Vitest suite, then `ng build` (strict template type-checking and the
+   bundle-size budgets).
+3. **Image builds and stack serves**: only if step 1 passed. Runs
    `scripts/smoke-test.sh`, the same script you run locally: `docker compose up
    --build --wait`, then checks the running API from outside.
 
@@ -233,6 +275,7 @@ To get the same answer locally before pushing:
 
 ```
 cd api && ./mvnw verify && cd .. && scripts/smoke-test.sh
+cd web && npm test -- --watch=false && npm run build
 ```
 
 ## Roadmap

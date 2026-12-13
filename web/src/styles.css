@@ -1,0 +1,36 @@
+/* Global styles: colour tokens and the page background. Component styles use
+   the variables, so light and dark mode are decided in one place. */
+:root {
+  color-scheme: light dark;
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --text: #1b1f24;
+  --muted: #5b6470;
+  --border: #d9dee5;
+  --accent: #0b6e4f;
+  --quiet: #0b6e4f;
+  --moderate: #9a6700;
+  --danger: #b42318;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418;
+    --surface: #1a1f25;
+    --text: #e6e9ed;
+    --muted: #9aa4b0;
+    --border: #2c333b;
+    --accent: #3fb68b;
+    --quiet: #3fb68b;
+    --moderate: #e0a93b;
+    --danger: #f2766b;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.45;
+}
