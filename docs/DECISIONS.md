@@ -679,3 +679,93 @@ app's backend any more, it's a product with its own versioning.
 - No NgRx: one page with one request doesn't justify a store; revisit if
   state is shared across pages.
 - <!-- Daniel: why switchMap and not mergeMap or concatMap here? -->
+
+---
+
+## ADR-016: How people and the CLI reach AWS — IAM user with MFA, `aws login`, no access keys
+
+- **Date:** 2026-12-14
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- Session 11. CLAUDE.md: never use root for daily work; an IAM user with MFA
+  exists before any other resource.
+- One person, one AWS account, no AWS Organization.
+- The CLI needs credentials from session 12 on.
+
+**Options**
+
+- Daily identity: root (ruled out) / IAM user with MFA ← chosen / IAM
+  Identity Center (SSO) user, which AWS now recommends for people.
+- CLI credentials: long-lived access keys in `~/.aws/credentials` / `aws
+  login` (AWS CLI 2.32+, short-lived credentials from a browser sign-in) ←
+  chosen / Identity Center `aws sso login`.
+- Permissions: `AdministratorAccess` via an `admins` group ← chosen / a
+  hand-written least-privilege policy for the human.
+
+**Choice**
+
+- IAM user `daniel-admin` in group `admins` (`AdministratorAccess`), MFA on
+  the user and on root, no access keys for either. CLI via `aws login`.
+- Machines get their own narrow roles later: EC2 instance role (session 13),
+  GitHub Actions OIDC role (session 16).
+
+**Consequence**
+
+- No long-lived secret on the laptop to leak; CLI sessions end after at most
+  12 hours.
+- Identity Center would be the answer with a second person or second account;
+  it needs AWS Organizations and is more setup than one user justifies.
+- The human has full admin. Mistakes aren't blocked by policy, only by MFA,
+  the budget and care.
+- `aws login` is recent (late 2025); older tutorials and tools assume access
+  keys.
+- <!-- Daniel: why is an access key in ~/.aws/credentials worse than a
+     password + MFA, in one sentence? -->
+- <!-- Daniel: when would you move to Identity Center? -->
+
+---
+
+## ADR-017: Cost guardrails — AWS Budget first, CloudWatch billing alarm as backstop, one region
+
+- **Date:** 2026-12-14
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- CLAUDE.md: a billing alarm exists before any other resource; be blunt about
+  cost.
+- From session 12 on, RDS and EC2 bill by the hour whether used or not.
+- Billing metrics exist only in us-east-1.
+
+**Options**
+
+- AWS Budget only / CloudWatch billing alarm only / both ← chosen.
+- Thresholds: placeholders of $10 budget (alerts at 50%, 100%, forecast
+  100%) and $5 alarm.
+- Region: us-east-1 for everything ← chosen / another US region (e.g.
+  us-east-2).
+- Automatic budget actions (e.g. attach a deny policy at 100%) / email only ←
+  chosen.
+
+**Choice**
+
+- Budget `goodspot-monthly` as the primary alert (forecasts, emails without
+  SNS, can exclude credits).
+- Alarm `billing-over-5-usd` on `EstimatedCharges` in us-east-1 → SNS topic
+  → email, as an independent backstop.
+- All resources in us-east-1.
+- `scripts/aws/check-account-baseline.sh` verifies all of it, read-only.
+
+**Consequence**
+
+- Alerts are notifications, not limits: AWS keeps charging until something
+  is deleted. Billing data lags by hours, so a mistake can run for a while.
+- Two alerting paths to maintain, and the SNS email must be confirmed or the
+  alarm is silent.
+- One region keeps teardown simple; there's no multi-region resilience (not a
+  v1 goal).
+- <!-- Daniel: pick the real budget amount once you know your plan/credits,
+     and write why. -->
+- <!-- Daniel: why not a budget action that stops resources automatically? -->
