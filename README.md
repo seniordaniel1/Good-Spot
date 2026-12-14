@@ -40,6 +40,14 @@ Deployed on AWS: RDS, EC2, ECR, S3 + CloudFront, CloudWatch. Every AWS resource
 is documented in [`docs/AWS.md`](docs/AWS.md), including its monthly cost and
 how to delete it.
 
+AWS account setup (session 11) comes before any of that: root MFA, an IAM user
+with MFA, a budget and a billing alarm. Steps are in `docs/AWS.md`. To confirm
+the account is ready (read-only, needs AWS CLI 2.32+ and `aws login`):
+
+```
+scripts/aws/check-account-baseline.sh
+```
+
 ## Running locally
 
 ### Everything in containers (one command)
@@ -263,6 +271,9 @@ on a fresh GitHub-hosted Ubuntu machine:
 3. **Image builds and stack serves**: only if step 1 passed. Runs
    `scripts/smoke-test.sh`, the same script you run locally: `docker compose up
    --build --wait`, then checks the running API from outside.
+4. **Script tests**: in parallel. `scripts/aws/check-account-baseline.test.sh`
+   runs the AWS baseline checker against a fake `aws` program, so CI needs no
+   AWS account.
 
 No secrets are used. Compose falls back to the throwaway defaults in
 `docker-compose.yml`. PRs from forks are tested through the `pull_request`
@@ -276,6 +287,7 @@ To get the same answer locally before pushing:
 ```
 cd api && ./mvnw verify && cd .. && scripts/smoke-test.sh
 cd web && npm test -- --watch=false && npm run build
+scripts/aws/check-account-baseline.test.sh
 ```
 
 ## Roadmap

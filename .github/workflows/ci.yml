@@ -8,6 +8,7 @@
 #                    succeed? (session 10; runs in parallel with `test`)
 #   3. container  -- does the Docker image build, and does the stack started by
 #                    `docker compose up` actually serve requests?
+#   4. scripts    -- do the helper scripts' own tests pass? (session 11)
 # A red X on the commit or PR means one of those answers is "no".
 #
 # Deploying (push to ECR, pull on EC2) is session 16 and is deliberately not
@@ -123,6 +124,21 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  # Tests for the shell scripts under scripts/ (session 11). They use a fake
+  # `aws` program, so no AWS account or credentials are involved -- CI never
+  # talks to AWS until session 16.
+  scripts:
+    name: Script tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: AWS account baseline checker
+        run: scripts/aws/check-account-baseline.test.sh
 
   container:
     name: Image builds and stack serves (smoke test)
