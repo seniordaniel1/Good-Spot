@@ -17,7 +17,7 @@ truth is in Billing → Bills after the fact.
 | 2 | IAM group `admins` + IAM user `daniel-admin` with MFA | 11 | Not yet done (Daniel) | $0 |
 | 3 | AWS Budget `goodspot-monthly` | 11 | Not yet done (Daniel) | $0 |
 | 4 | SNS topic `billing-alerts` + email subscription | 11 | Not yet done (Daniel) | ~$0 (see entry) |
-| 5 | CloudWatch alarm `billing-over-5-usd` (us-east-1) | 11 | Not yet done (Daniel) | $0 within free tier |
+| 5 | CloudWatch alarm `billing-over-1-usd` (us-east-1) | 11 | Not yet done (Daniel) | $0 within free tier |
 
 Update **Status** to "Created YYYY-MM-DD" as each one is made, and to
 "Deleted YYYY-MM-DD" in the teardown (session 19).
@@ -59,6 +59,25 @@ widget on the console home. Write what you find in the "Account" line below.
 It decides whether the RDS and EC2 sessions cost you real money.
 
 - **Account:** <!-- Daniel: plan (Free/Paid/legacy), credits left, end date -->
+
+### Cost rule for this project: $0 out of pocket
+
+Daniel's call (2026-12-14): he doesn't want to spend money on AWS. So:
+
+- **If you're creating the account now, pick the Free plan.** AWS says Free
+  plan accounts aren't charged until you choose to upgrade; it ends after 6
+  months or when the credits run out, which is longer than v1. That's the
+  only *hard* guarantee AWS offers; budgets and alarms only send emails.
+  AWS also says some services aren't available on the Free plan, so each
+  later session checks its services against it before you create anything.
+- **On a Paid or legacy plan,** usage is charged once credits or free-tier
+  limits run out. The budget below emails on the first real cent.
+- **Every later session (12–16) must fit inside the free tier or the
+  credits.** Before each billable resource, AWS.md gives its free-tier
+  limit and what would push it over. Anything that can't be free is flagged
+  as a decision for Daniel before anything is created.
+- **Tear down when not using it.** Resources bill by the hour. Session 19's
+  teardown is the end state; between sessions, stopping RDS/EC2 is fine.
 
 ### Step 1: Lock down the root user (as root, once)
 
@@ -118,23 +137,27 @@ Do this last, signed in as root.
 1. Billing and Cost Management → **Budgets** → **Create budget**.
 2. **Customize (advanced)** → **Cost budget** → **Next**.
 3. Name `goodspot-monthly`. Period **Monthly**, **Recurring**, **Fixed**,
-   amount **$10.00**. Scope: **All AWS services**.
+   amount **$1.00**. Scope: **All AWS services**.
 4. Under the scope's advanced options, look at which charge types are
-   included. If **Credits** is included, untick it, so credits don't hide
-   what the resources really cost. (Check this rather than trusting the
-   default.)
+   included and make sure **Credits** *is* included (check, don't trust the
+   default). Then the budget measures what you'd actually pay after credits,
+   which is the number that matters for "don't spend my money".
 5. Alerts (each emails your address; no SNS needed):
-   - Actual cost > **50%** ($5)
-   - Actual cost > **100%** ($10)
+   - Actual cost > **1%** ($0.01): the first cent you'd actually owe
+   - Actual cost > **100%** ($1)
    - **Forecasted** cost > **100%**: warns early in the month if the trend
-     will cross $10
+     will cross $1
 6. No **actions** (automatic responses like attaching a deny policy). A budget
    with actions is "action-enabled". The first two of those are free too, but
    we don't need one yet.
 
-The $10 is a placeholder decision (see "For Daniel" in session-11 notes).
-It's deliberately low: until RDS and EC2 exist, actual spend should be about
-$0, so any alert means something unexpected.
+**Goal: $0 out of pocket** (Daniel, 2026-12-14). So the budget is a
+tripwire, not an allowance: any real charge emails you. Because credits are
+netted out, it stays quiet while credits cover usage, so also glance at
+**credits remaining** on the Billing home page once a week. (AWS also has a
+"Zero spend budget" template under *Use a template (simplified)*; AWS's docs
+describe it only as notifying "after your spending exceeds AWS Free Tier
+limits", so the custom one above is used because its threshold is exact.)
 
 ### Step 5: Billing alarm (as daniel-admin)
 
@@ -150,18 +173,18 @@ service, so one misconfigured setting doesn't silence both.
    metric** → **Billing** → **Total Estimated Charge** → tick
    **EstimatedCharges** (Currency USD) → **Select metric**.
 4. Statistic **Maximum**, period **6 hours**. Threshold **Static**,
-   **Greater than** `5`.
+   **Greater than** `1`.
 5. **Additional configuration**: datapoints **1 out of 1**; missing data
    **Treat missing data as missing**.
 6. **Next** → Notification: **In alarm** → **Create new topic** → name
    `billing-alerts` → your email → **Create topic**.
-7. **Next** → name `billing-over-5-usd` → **Next** → **Create alarm**.
+7. **Next** → name `billing-over-1-usd` → **Next** → **Create alarm**.
 8. **Open your email and click "Confirm subscription"** in the "AWS
    Notification - Subscription Confirmation" message. Until you do, the alarm
    fires and nobody hears it. The checker script tests exactly this.
 
 `EstimatedCharges` is month-to-date charges, not a forecast, so it fires
-once actual spend passes $5. AWS's page doesn't say whether credits are
+once actual spend passes $1. AWS's page doesn't say whether credits are
 subtracted from it, so treat the budget as the primary alert.
 
 ### Step 6: CLI access and the baseline check
@@ -225,10 +248,11 @@ permissions, attach that managed policy.
 
 ### 3. AWS Budget `goodspot-monthly`
 
-- **What:** a monthly cost budget that emails at 50% and 100% of actual
-  spend and at 100% forecast.
-- **Settings:** $10/month, recurring, fixed, all services, credits excluded,
-  three email alerts, no actions.
+- **What:** a monthly cost budget used as a tripwire: it emails on the
+  first cent of real (after-credit) spend.
+- **Settings:** $1/month, recurring, fixed, all services, credits
+  included (so it tracks out-of-pocket cost), email alerts at 1% actual
+  ($0.01), 100% actual and 100% forecast, no actions.
 - **Why:** the main cost guardrail. Forecast alerts warn before the money is
   spent; CloudWatch alarms only see what has already been charged.
 - **Cost:** $0. "Budget monitoring and notifications for cost and usage
@@ -243,10 +267,10 @@ CLI equivalent (for Terraform later; replace the account ID and email):
 
 ```
 aws budgets create-budget --account-id 111122223333 \
-  --budget '{"BudgetName":"goodspot-monthly","BudgetLimit":{"Amount":"10","Unit":"USD"},
+  --budget '{"BudgetName":"goodspot-monthly","BudgetLimit":{"Amount":"1","Unit":"USD"},
              "TimeUnit":"MONTHLY","BudgetType":"COST"}' \
   --notifications-with-subscribers '[
-    {"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":50,"ThresholdType":"PERCENTAGE"},
+    {"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":1,"ThresholdType":"PERCENTAGE"},
      "Subscribers":[{"SubscriptionType":"EMAIL","Address":"you@example.com"}]},
     {"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
      "Subscribers":[{"SubscriptionType":"EMAIL","Address":"you@example.com"}]},
@@ -273,16 +297,16 @@ aws budgets delete-budget --account-id 111122223333 --budget-name goodspot-month
   (also removes its subscriptions). Delete the alarm first, or it keeps
   pointing at a missing topic.
 
-### 5. CloudWatch alarm `billing-over-5-usd` (us-east-1)
+### 5. CloudWatch alarm `billing-over-1-usd` (us-east-1)
 
 - **What:** an alarm on the `AWS/Billing` `EstimatedCharges` metric
   (month-to-date charges for the whole account, all regions).
-- **Settings:** Maximum over 6 hours, > 5 USD, 1 of 1 datapoints, missing
+- **Settings:** Maximum over 6 hours, > 1 USD, 1 of 1 datapoints, missing
   data treated as missing, action: notify `billing-alerts`. Requires
   "Receive CloudWatch Billing Alerts" in Billing preferences (permanent once
   on).
-- **Why:** a backstop for the budget, from a different service. $5 sits
-  below the budget's $10 so the two don't fire together.
+- **Why:** a backstop for the budget, from a different service, so one
+  misconfiguration doesn't silence both.
 - **Cost:** $0 within the CloudWatch free tier of 10 standard-resolution
   alarm metrics a month; otherwise about $0.10/month (AWS's US East example
   price).
@@ -299,15 +323,15 @@ aws sns subscribe --region us-east-1 --protocol email \
   --topic-arn arn:aws:sns:us-east-1:111122223333:billing-alerts \
   --notification-endpoint you@example.com     # then click the email link
 aws cloudwatch put-metric-alarm --region us-east-1 \
-  --alarm-name billing-over-5-usd \
+  --alarm-name billing-over-1-usd \
   --namespace AWS/Billing --metric-name EstimatedCharges \
   --dimensions Name=Currency,Value=USD \
   --statistic Maximum --period 21600 --evaluation-periods 1 \
-  --threshold 5 --comparison-operator GreaterThanThreshold \
+  --threshold 1 --comparison-operator GreaterThanThreshold \
   --treat-missing-data missing \
   --alarm-actions arn:aws:sns:us-east-1:111122223333:billing-alerts
 # delete (alarm first, then topic):
-aws cloudwatch delete-alarms --region us-east-1 --alarm-names billing-over-5-usd
+aws cloudwatch delete-alarms --region us-east-1 --alarm-names billing-over-1-usd
 aws sns delete-topic --region us-east-1 \
   --topic-arn arn:aws:sns:us-east-1:111122223333:billing-alerts
 ```

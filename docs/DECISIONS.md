@@ -742,8 +742,9 @@ app's backend any more, it's a product with its own versioning.
 **Options**
 
 - AWS Budget only / CloudWatch billing alarm only / both ← chosen.
-- Thresholds: placeholders of $10 budget (alerts at 50%, 100%, forecast
-  100%) and $5 alarm.
+- Thresholds: an allowance (e.g. $10/month) / a tripwire: $1 budget that
+  alerts on the first $0.01 of after-credit spend, and a $1 alarm ← chosen,
+  because Daniel wants $0 out of pocket (2026-12-14).
 - Region: us-east-1 for everything ← chosen / another US region (e.g.
   us-east-2).
 - Automatic budget actions (e.g. attach a deny policy at 100%) / email only ←
@@ -752,8 +753,9 @@ app's backend any more, it's a product with its own versioning.
 **Choice**
 
 - Budget `goodspot-monthly` as the primary alert (forecasts, emails without
-  SNS, can exclude credits).
-- Alarm `billing-over-5-usd` on `EstimatedCharges` in us-east-1 → SNS topic
+  SNS, chooses whether credits count; they do, so it tracks out-of-pocket
+  cost).
+- Alarm `billing-over-1-usd` on `EstimatedCharges` in us-east-1 → SNS topic
   → email, as an independent backstop.
 - All resources in us-east-1.
 - `scripts/aws/check-account-baseline.sh` verifies all of it, read-only.
@@ -766,6 +768,9 @@ app's backend any more, it's a product with its own versioning.
   alarm is silent.
 - One region keeps teardown simple; there's no multi-region resilience (not a
   v1 goal).
-- <!-- Daniel: pick the real budget amount once you know your plan/credits,
-     and write why. -->
+- $0 out of pocket means every later resource must fit the free tier or
+  credits; a Free-plan account is the only hard guarantee (no charges until
+  upgrade). Budgets with credits netted out stay quiet while credits burn,
+  so credits remaining has to be checked by hand.
+- <!-- Daniel: in one sentence, why a tripwire instead of an allowance? -->
 - <!-- Daniel: why not a budget action that stops resources automatically? -->

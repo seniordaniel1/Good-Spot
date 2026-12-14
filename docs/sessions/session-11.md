@@ -20,8 +20,9 @@ Follow [`docs/AWS.md`](../AWS.md), "Session 11: account baseline":
 2. Root: activate IAM access to billing.
 3. Root, for the last time: create group `admins` and user `daniel-admin`,
    then sign in as that user and add its MFA.
-4. Budget `goodspot-monthly`: $10/month, alerts at 50%, 100%, forecast 100%.
-5. Billing alarm `billing-over-5-usd` in us-east-1 → SNS topic → your email.
+4. Budget `goodspot-monthly`: $1/month tripwire, emails on the first cent
+   you'd actually owe (after credits).
+5. Billing alarm `billing-over-1-usd` in us-east-1 → SNS topic → your email.
    **Click the confirmation email.**
 6. Install AWS CLI ≥ 2.32, `aws login --profile goodspot`, then
    `AWS_PROFILE=goodspot scripts/aws/check-account-baseline.sh`. When it
@@ -65,10 +66,11 @@ to ECR and triggers the deploy.
 
 **3. Two cost alerts from two services (ADR-017).**
 The **budget** is primary: it can alert on a *forecast* (before the money is
-spent), emails without SNS, and can exclude credits so they don't hide real
-costs. The **CloudWatch billing alarm** is the backstop: different service,
+spent), emails without SNS, and lets you choose whether credits count. We
+count them, so it fires on money you'd actually owe. The **CloudWatch billing alarm** is the backstop: different service,
 different settings, so one mistake doesn't silence both. Both are
-**notifications, not limits**. AWS has no hard spending cap. Only deleting
+**notifications, not limits**. Outside the Free plan, AWS has no hard
+spending cap. Only deleting
 resources stops charges, which is why every entry has delete steps.
 
 **4. One region: us-east-1.**
@@ -101,10 +103,12 @@ budget**. Check your plan and credits first (AWS.md, "Before you start").
 
 - **Do:** steps 1–6 above, then reply "session 11 done" (or just let the
   next run find a passing checker in your note).
-- **Decide:** the budget amount. $10 is my placeholder. Once you know your
-  plan and credits, pick the real number. RDS and EC2 arrive in sessions
-  12–13 and will have their own cost estimates. Write your reasoning in
-  ADR-017.
+- **Decided (2026-12-14): $0 out of pocket.** The budget is now a $1
+  tripwire that emails on the first real cent, and the alarm is at $1. If
+  you're creating the account now, choose the **Free plan**: it can't charge
+  you until you upgrade. Later sessions must fit the free tier or credits,
+  and anything that can't is raised with you first. See AWS.md, "Cost rule".
+  Write your reasoning in ADR-017.
 - **Still open from session 10:** should `docker compose up` also serve the
   web app (one nginx container, local only)? Yes/no.
 
@@ -139,10 +143,11 @@ is never asked for. That's why there are no access keys.
 </details>
 
 <details>
-<summary>2. The billing alarm is set to $5 and you leave an RDS instance running for a month. Exactly when do you hear about it, and what stops the charges?</summary>
+<summary>2. The billing alarm is set to $1 and you leave an RDS instance running for a month. Exactly when do you hear about it, and what stops the charges?</summary>
 
-The budget's *forecast* alert can fire first, once AWS projects the month
-past $10. The $5 alarm fires once month-to-date charges pass $5. Billing data
+The budget's 1% alert fires on the first real cent owed (after credits),
+and its *forecast* alert once AWS projects the month past $1. The alarm fires
+once month-to-date charges pass $1. Billing data
 lags by hours, so neither is instant. Nothing *stops* the charges: alerts
 only notify. You have to stop or delete the instance (or set up a budget
 action, which we chose not to). That's why every AWS.md entry has its delete
