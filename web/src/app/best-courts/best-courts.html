@@ -1,0 +1,88 @@
+<header>
+  <h1>GoodSpot</h1>
+  <p class="tagline">Pickleball courts near you, quietest and closest first.</p>
+</header>
+
+<form [formGroup]="form" (ngSubmit)="search()" class="search">
+  <label>
+    Latitude
+    <input data-test="lat" type="number" step="any" formControlName="lat" />
+  </label>
+  <label>
+    Longitude
+    <input data-test="lng" type="number" step="any" formControlName="lng" />
+  </label>
+  <label>
+    When <span class="hint">(blank = now)</span>
+    <input data-test="when" type="datetime-local" formControlName="when" />
+  </label>
+  <div class="actions">
+    <button data-test="search" type="submit" [disabled]="form.invalid">Find courts</button>
+    <button data-test="locate" type="button" class="secondary" (click)="useMyLocation()">
+      Use my location
+    </button>
+  </div>
+  @if (form.invalid) {
+    <p class="field-error" role="alert">
+      Latitude must be between -90 and 90, longitude between -180 and 180.
+    </p>
+  }
+  @if (locateError(); as message) {
+    <p data-test="locate-error" class="field-error" role="alert">{{ message }}</p>
+  }
+</form>
+
+@let state = results();
+<section class="results" aria-live="polite">
+  @switch (state.kind) {
+    @case ('loading') {
+      <p data-test="status" class="status">Finding courts…</p>
+    }
+    @case ('failed') {
+      <p data-test="error" class="error" role="alert">{{ state.message }}</p>
+    }
+    @case ('loaded') {
+      @if (state.courts.length === 0) {
+        <p data-test="empty" class="status">No courts within range of this spot.</p>
+      } @else {
+        <ol class="courts">
+          @for (court of state.courts; track court.courtId) {
+            <li data-test="court" class="court">
+              <span class="rank" aria-label="Rank">{{ court.rank }}</span>
+              <div class="body">
+                <h2>{{ court.name }}</h2>
+                <p class="meta">
+                  {{ formatDistance(court.distanceKm) }} ·
+                  {{ court.courtCount }} {{ court.courtCount === 1 ? 'court' : 'courts' }}
+                </p>
+                <div class="busyness">
+                  <span [class]="'level ' + court.level.toLowerCase()">
+                    {{ levelLabel(court.level) }}
+                  </span>
+                  <meter
+                    min="0"
+                    max="100"
+                    low="35"
+                    high="65"
+                    optimum="0"
+                    [value]="toPercent(court.busyness)"
+                    [attr.aria-label]="'Busyness ' + toPercent(court.busyness) + ' out of 100'"
+                  ></meter>
+                </div>
+                <p class="confidence">
+                  {{ confidenceLabel(court.confidence) }} confidence
+                  <span class="hint">({{ toPercent(court.confidence) }}%)</span>
+                </p>
+              </div>
+            </li>
+          }
+        </ol>
+      }
+    }
+  }
+</section>
+
+<footer>
+  Busyness is a forecast from day and time, weather, daylight and holidays. It is a relative
+  level, not a head count, and has not yet been checked against real court visits.
+</footer>
