@@ -5,9 +5,9 @@
 Finds the best pickleball court to go to right now — factoring in how busy it's
 likely to be, not just how close it is.
 
-> **Status: in development.** The API runs locally (in Docker or from the
-> IDE); the web front end and AWS deployment are not built yet. This README is
-> filled in as the project is built; see the Roadmap.
+> **Status: in development.** The API and the web page run locally. Nothing is
+> deployed to AWS yet; the setup steps and checks for it are in the repo. This
+> README is filled in as the project is built; see the Roadmap.
 
 ## The problem
 
@@ -47,6 +47,17 @@ the account is ready (read-only, needs AWS CLI 2.32+ and `aws login`):
 ```
 scripts/aws/check-account-baseline.sh
 ```
+
+Postgres runs on RDS (session 12): a private, single-AZ `db.t4g.micro`. After
+following the steps in `docs/AWS.md`, compare the real instance with the
+documented settings (also read-only):
+
+```
+scripts/aws/check-rds.sh
+```
+
+The API gets its own database role, created by `scripts/aws/rds-bootstrap.sql`,
+and never uses the RDS master password.
 
 ## Running locally
 
@@ -271,9 +282,10 @@ on a fresh GitHub-hosted Ubuntu machine:
 3. **Image builds and stack serves**: only if step 1 passed. Runs
    `scripts/smoke-test.sh`, the same script you run locally: `docker compose up
    --build --wait`, then checks the running API from outside.
-4. **Script tests**: in parallel. `scripts/aws/check-account-baseline.test.sh`
-   runs the AWS baseline checker against a fake `aws` program, so CI needs no
-   AWS account.
+4. **Script tests**: in parallel. The two AWS checkers run against a fake `aws`
+   program, so CI needs no AWS account. `rds-bootstrap.test.sh` runs the RDS
+   setup SQL on a real throwaway Postgres 16, as a non-superuser like the one
+   RDS gives you, then applies the Flyway migrations as the app's role.
 
 No secrets are used. Compose falls back to the throwaway defaults in
 `docker-compose.yml`. PRs from forks are tested through the `pull_request`
@@ -287,8 +299,11 @@ To get the same answer locally before pushing:
 ```
 cd api && ./mvnw verify && cd .. && scripts/smoke-test.sh
 cd web && npm test -- --watch=false && npm run build
-scripts/aws/check-account-baseline.test.sh
+scripts/aws/check-account-baseline.test.sh && scripts/aws/check-rds.test.sh
 ```
+
+`scripts/aws/rds-bootstrap.test.sh` also needs a throwaway Postgres; the
+command to start one is at the top of the file.
 
 ## Roadmap
 

@@ -125,20 +125,44 @@ jobs:
       - name: Production build
         run: npm run build
 
-  # Tests for the shell scripts under scripts/ (session 11). They use a fake
-  # `aws` program, so no AWS account or credentials are involved -- CI never
-  # talks to AWS until session 16.
+  # Tests for the scripts under scripts/aws/ (sessions 11 and 12). The
+  # checkers run against a fake `aws` program, so no AWS account or credentials
+  # are involved -- CI never talks to AWS until session 16. The RDS bootstrap
+  # SQL runs against a real, throwaway Postgres 16.
   scripts:
     name: Script tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # A "service container": GitHub starts it before the steps, waits for the
+    # health check, and removes it afterwards. Same image as Compose.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s
+          --health-timeout 5s --health-retries 15
     steps:
       - name: Check out the code
         uses: actions/checkout@v5
 
       - name: AWS account baseline checker
         run: scripts/aws/check-account-baseline.test.sh
+
+      - name: RDS settings checker
+        run: scripts/aws/check-rds.test.sh
+
+      # psql is preinstalled on GitHub's Ubuntu runners.
+      - name: RDS bootstrap SQL, run as a non-superuser like on RDS
+        run: scripts/aws/rds-bootstrap.test.sh
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: throwaway
 
   container:
     name: Image builds and stack serves (smoke test)

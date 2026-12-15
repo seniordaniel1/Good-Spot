@@ -18,6 +18,10 @@ truth is in Billing → Bills after the fact.
 | 3 | AWS Budget `goodspot-monthly` | 11 | Not yet done (Daniel) | $0 |
 | 4 | SNS topic `billing-alerts` + email subscription | 11 | Not yet done (Daniel) | ~$0 (see entry) |
 | 5 | CloudWatch alarm `billing-over-1-usd` (us-east-1) | 11 | Not yet done (Daniel) | $0 within free tier |
+| 6 | Security groups `goodspot-api`, `goodspot-db` | 12 | Not yet done (Daniel) | $0 |
+| 7 | Parameter Store: `/goodspot/db/master-password`, `/goodspot/db/password` | 12 | Not yet done (Daniel) | $0 |
+| 8 | RDS instance `goodspot-db` (PostgreSQL 16, db.t4g.micro, 20 GB) | 12 | Not yet done (Daniel) | **~$14 list price**, paid by credits or the legacy free tier (see entry) |
+| 9 | CloudShell VPC environment `goodspot-vpc` (temporary) | 12 | Not yet done (Daniel) | $0 |
 
 Update **Status** to "Created YYYY-MM-DD" as each one is made, and to
 "Deleted YYYY-MM-DD" in the teardown (session 19).
@@ -215,6 +219,183 @@ permissions, attach that managed policy.
 
 ---
 
+## Session 12: Postgres on RDS
+
+**RDS** (Relational Database Service) runs Postgres for you: AWS handles the
+server, patching, backups and disk. The API can't tell the difference from
+the Compose database; only its three `SPRING_DATASOURCE_*` values change.
+
+### Before you start
+
+1. **Session 11 must be finished.** `scripts/aws/check-account-baseline.sh`
+   exits 0. This is the first resource that costs real money.
+2. **Create it on the day you do session 13, not before.** Nothing can use
+   the database until the API runs on EC2, and it bills by the hour. Doing
+   both sessions in one sitting wastes no credits.
+3. **Know what pays for it.** List price is about **$14/month** (entry 8).
+
+   | Your plan | What pays |
+   |---|---|
+   | Free plan | Your credits. $100 covers about 7 months of RDS alone, less once EC2 runs too. You aren't charged. |
+   | Paid plan with credits | Your credits, then **your card**. |
+   | Legacy free tier (account from before 15 July 2025, under 12 months old) | 750 instance-hours, 20 GB of gp2 storage and 20 GB of backups a month are free. One instance running all month is at most 744 hours. |
+   | None of these | **Your card. Stop here**; it breaks the $0 rule. |
+
+### Where to run the commands
+
+Use **AWS CloudShell**: the `>_` icon at the top of the console, with the
+region set to N. Virginia. It's a free Linux terminal in the browser, already
+signed in as you. Get the repo there once:
+
+```
+git clone --branch agent/v1 https://github.com/seniordaniel1/good-spot.git
+cd good-spot
+```
+
+(Git Bash on your PC works too, but run `export MSYS_NO_PATHCONV=1` first.
+Otherwise it rewrites `/goodspot/db/password` into a Windows path.)
+
+Run steps 1–4 in one CloudShell tab, because later steps use variables set by
+earlier ones.
+
+### Step 1: Security groups
+
+A **security group** is a firewall around a resource: nothing gets in unless
+a rule allows it. `goodspot-api` goes on the API's server in session 13.
+`goodspot-db` goes on the database, and its only rule says "port 5432, from
+anything wearing `goodspot-api`". No IP address appears anywhere.
+
+```bash
+export AWS_DEFAULT_REGION=us-east-1
+VPC_ID=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true \
+  --query 'Vpcs[0].VpcId' --output text)
+
+API_SG=$(aws ec2 create-security-group --group-name goodspot-api \
+  --description "GoodSpot API server" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+DB_SG=$(aws ec2 create-security-group --group-name goodspot-db \
+  --description "GoodSpot Postgres, reachable only from goodspot-api" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+
+aws ec2 authorize-security-group-ingress --group-id "$DB_SG" \
+  --protocol tcp --port 5432 --source-group "$API_SG"
+echo "vpc=$VPC_ID api=$API_SG db=$DB_SG"
+```
+
+If `VPC_ID` prints `None`, the region has no default VPC. Run
+`aws ec2 create-default-vpc` (free) and start the step again.
+
+### Step 2: Passwords into Parameter Store
+
+Two random passwords, generated and stored without appearing on screen. Hex
+only, so they never need escaping in a URL or a shell.
+
+```bash
+for name in master-password password; do
+  aws ssm put-parameter --name "/goodspot/db/$name" --type SecureString \
+    --value "$(openssl rand -hex 24)"
+done
+```
+
+### Step 3: Create the database (billing starts here)
+
+About **$0.02 an hour** at list price. Delete steps are in entry 8.
+
+```bash
+PG_VERSION=$(aws rds describe-db-engine-versions --engine postgres \
+  --engine-version 16 --default-only \
+  --query 'DBEngineVersions[0].EngineVersion' --output text)
+echo "Postgres $PG_VERSION"
+
+aws rds create-db-instance --db-instance-identifier goodspot-db \
+  --engine postgres --engine-version "$PG_VERSION" \
+  --engine-lifecycle-support open-source-rds-extended-support-disabled \
+  --db-instance-class db.t4g.micro --no-multi-az \
+  --allocated-storage 20 --storage-type gp2 --storage-encrypted \
+  --no-publicly-accessible --vpc-security-group-ids "$DB_SG" \
+  --backup-retention-period 1 --deletion-protection \
+  --monitoring-interval 0 --no-enable-performance-insights \
+  --tags Key=project,Value=goodspot \
+  --master-username goodspot_admin \
+  --master-user-password "$(aws ssm get-parameter --with-decryption \
+      --name /goodspot/db/master-password --query Parameter.Value --output text)" \
+  --query 'DBInstance.DBInstanceStatus' --output text
+
+aws rds wait db-instance-available --db-instance-identifier goodspot-db
+```
+
+The `wait` line sits silently for several minutes, then returns.
+
+### Step 4: Check it, and collect what step 5 needs
+
+```bash
+scripts/aws/check-rds.sh
+aws rds describe-db-instances --db-instance-identifier goodspot-db \
+  --query 'DBInstances[0].Endpoint.Address' --output text
+```
+
+All checks should say `ok`. Then print the two passwords (they will be on
+your screen; you'll paste each once in step 5):
+
+```bash
+for name in master-password password; do
+  aws ssm get-parameter --with-decryption --name "/goodspot/db/$name" \
+    --query Parameter.Value --output text
+done
+```
+
+### Step 5: Create the app's role and database
+
+The database has no public address, so your PC can't reach it. A **CloudShell
+VPC environment** is a CloudShell placed inside your VPC. Giving it the
+`goodspot-api` security group means it connects exactly as the API server
+will, so this also proves the firewall rule works.
+
+1. CloudShell → **+** → **Create VPC environment**. Name `goodspot-vpc`, the
+   default VPC, any subnet, security group **goodspot-api** → **Create**.
+2. This tab has no internet access and no file upload, so paste. Use the
+   endpoint from step 4, and the **first** password (master) when asked:
+
+   ```
+   psql "host=<endpoint> user=goodspot_admin dbname=postgres sslmode=require"
+   ```
+
+3. Paste the contents of
+   [`scripts/aws/rds-bootstrap.sql`](../scripts/aws/rds-bootstrap.sql).
+   Expect `CREATE ROLE`, `GRANT ROLE`, `CREATE DATABASE`, `REVOKE`.
+4. Type `\password goodspot` and paste the **second** password, twice. psql
+   hashes it before sending, so the plain text never reaches the server's log.
+5. `\q`, then prove the app's login works (second password again):
+
+   ```
+   psql "host=<endpoint> user=goodspot dbname=goodspot sslmode=require" \
+     -c "SELECT current_user, version()"
+   ```
+
+6. Delete the environment: its tab → **Actions** → **Delete**.
+
+`sslmode=require` encrypts but doesn't check the server's identity. That's
+acceptable for one manual session inside your own VPC. The API will use
+`verify-full` (session 13), which does check.
+
+**Done when** `check-rds.sh` exits 0 and the last `psql` prints `goodspot`.
+There are no tables yet: Flyway creates them when the API first starts.
+
+### Pausing it
+
+```
+aws rds stop-db-instance  --db-instance-identifier goodspot-db
+aws rds start-db-instance --db-instance-identifier goodspot-db
+```
+
+Stopped means no instance-hours, but storage and backups still bill (about
+$2.30/month at list price). **AWS starts it again by itself after 7 days.**
+For a longer break, delete it: all its data can be rebuilt (Flyway reseeds
+the courts, weather is a cache).
+([Stopping an instance, read 2026-12-15](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_StopInstance.html))
+
+---
+
 ## Resource entries
 
 ### 1. Root user MFA
@@ -335,3 +516,111 @@ aws cloudwatch delete-alarms --region us-east-1 --alarm-names billing-over-1-usd
 aws sns delete-topic --region us-east-1 \
   --topic-arn arn:aws:sns:us-east-1:111122223333:billing-alerts
 ```
+
+### 6. Security groups `goodspot-api` and `goodspot-db`
+
+- **What:** two firewalls in the default VPC (your private network in AWS).
+- **Settings:** `goodspot-db`: inbound TCP 5432 from security group
+  `goodspot-api`, nothing else. `goodspot-api`: no inbound rules yet; session
+  13 adds them. Both keep the default "all outbound".
+- **Why:** naming a group instead of an IP means the rule still holds when the
+  API's server is replaced and gets a new address.
+- **Tradeoff to speak to:** this uses the default VPC, whose subnets are
+  public. The database is kept off the internet by "no public address" and the
+  security group, not by a private subnet. A company would add private subnets
+  as another layer.
+- **Cost:** $0. Security groups have no charge.
+- **Delete:** after the database and the EC2 instance are gone, `goodspot-db`
+  first (it refers to the other one):
+
+```
+aws ec2 delete-security-group --region us-east-1 --group-name goodspot-db
+aws ec2 delete-security-group --region us-east-1 --group-name goodspot-api
+```
+
+### 7. Parameter Store: the two database passwords
+
+- **What:** Systems Manager Parameter Store, AWS's key-value store for
+  configuration. `SecureString` means encrypted with a KMS key (KMS is AWS's
+  key service).
+- **Settings:** `/goodspot/db/master-password` (you, for admin work) and
+  `/goodspot/db/password` (the API). Standard tier, default `aws/ssm` key.
+- **Why:** CLAUDE.md: deployed secrets live in Secrets Manager or Parameter
+  Store. The EC2 role in session 13 will be allowed to read only the second.
+- **Cost:** $0. Standard parameters and standard-throughput API calls are
+  free. ([Systems Manager pricing, read 2026-12-15](https://aws.amazon.com/systems-manager/pricing/))
+  Secrets Manager would be $0.40 per secret per month.
+  ([Secrets Manager pricing, read 2026-12-15](https://aws.amazon.com/secrets-manager/pricing/))
+- **Delete:**
+
+```
+aws ssm delete-parameters --region us-east-1 \
+  --names /goodspot/db/master-password /goodspot/db/password
+```
+
+### 8. RDS instance `goodspot-db`
+
+- **What:** one managed PostgreSQL 16 server.
+- **Settings and why:**
+
+  | Setting | Value | Why |
+  |---|---|---|
+  | Version | 16, latest default minor | Same major version as Compose and the Testcontainers tests |
+  | Class | db.t4g.micro | One of the two classes AWS lists for the Free plan (the other is db.t3.micro) |
+  | Multi-AZ | off | A standby in a second data center doubles the cost |
+  | Storage | 20 GB gp2, autoscaling off | gp2 is the type the legacy free tier names. The disk can't grow and cost more by itself |
+  | Encryption | on | Free, and can't be switched on later |
+  | Public access | off | No address on the internet. Also avoids the public IPv4 charge |
+  | Backups | 1 day | Free-plan accounts are refused longer retention, going by several public bug reports ([example](https://github.com/yc-software/qm/issues/352)); I didn't find AWS stating the number |
+  | Deletion protection | on | One wrong command can't delete it |
+  | Extended Support | off | Avoids a per-vCPU fee if Postgres 16 ever passes end of support |
+  | Performance Insights, enhanced monitoring | off | Not needed in v1, and either can add cost |
+  | Minor version upgrades | automatic (default) | Security patches, in a weekly window |
+
+- **Cost (estimate, us-east-1, list price):**
+
+  | Part | Calculation | Per month |
+  |---|---|---|
+  | Instance | $0.016/hour × 730 | $11.68 |
+  | Storage | 20 GB × $0.115 | $2.30 |
+  | Backups | within the free allowance | $0 |
+  | **Total** | | **$13.98** |
+
+  Rates are from two third-party pages quoting the AWS Price List
+  ([slashcloudbill, 2026-11-07](https://slashcloudbill.com/blog/aws-rds-pricing/),
+  [CloudRoute, 2026-11-14](https://www.cloudroutehq.com/aws/rds-pricing)),
+  because AWS's own page loads its tables by script and I couldn't read them.
+  **Check the [AWS page](https://aws.amazon.com/rds/postgresql/pricing/)
+  before step 3.**
+  Free-plan and free-tier terms:
+  [RDS Free Tier](https://aws.amazon.com/rds/free/), read 2026-12-15.
+- **What would push it over:** sustained high CPU. T4g instances save up CPU
+  credits while idle, and running past them costs $0.075 per vCPU-hour. Four
+  courts and one user won't get near it; a load test could.
+- **Tradeoff to speak to:** one instance in one data center. If that zone
+  fails, or during patching, the app is down until it returns. Multi-AZ is the
+  production answer. Here the data can be rebuilt, so it isn't worth double.
+- **Delete** (no final snapshot, because snapshots bill for storage):
+
+```
+aws rds modify-db-instance --region us-east-1 --db-instance-identifier goodspot-db \
+  --no-deletion-protection --apply-immediately
+aws rds delete-db-instance --region us-east-1 --db-instance-identifier goodspot-db \
+  --skip-final-snapshot --delete-automated-backups
+aws rds wait db-instance-deleted --region us-east-1 --db-instance-identifier goodspot-db
+# should print nothing:
+aws rds describe-db-snapshots --region us-east-1 --snapshot-type manual \
+  --query 'DBSnapshots[].DBSnapshotIdentifier' --output text
+```
+
+### 9. CloudShell VPC environment `goodspot-vpc` (temporary)
+
+- **What:** a browser terminal inside the VPC, used once to run the bootstrap
+  SQL.
+- **Settings:** default VPC, any subnet, security group `goodspot-api`.
+- **Why:** the database has no public address. The alternatives were opening
+  it to your home IP for a while, or paying for a small jump server.
+- **Cost:** $0. CloudShell has no additional charge.
+  ([AWS tutorial, read 2026-12-15](https://docs.aws.amazon.com/hands-on/latest/connect-to-private-amazon-rds-for-postgresql-from-aws-cloudshell/connect-to-private-amazon-rds-postgresql-database-using-aws-cloudshell.html))
+- **Delete:** its tab → **Actions** → **Delete**. Do it right after step 5;
+  while it exists it holds on to the `goodspot-api` group.
