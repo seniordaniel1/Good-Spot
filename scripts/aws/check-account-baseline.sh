@@ -26,7 +26,8 @@ fail() { printf '  FAIL  %s\n' "$1"; [[ -n "${2:-}" ]] && printf '        -> %s\
 
 # Text output + --query (JMESPath, a JSON query language built into the CLI)
 # means each call prints exactly one value, so no jq is needed.
-q() { aws "$@" --output text 2>/dev/null; }
+# tr: on Windows the CLI can end lines with \r\n, and Git Bash keeps the \r.
+q() { aws "$@" --output text 2>/dev/null | tr -d '\r'; }
 
 if ! command -v aws >/dev/null 2>&1; then
   echo "The AWS CLI is not installed. See docs/AWS.md, 'Install the AWS CLI'." >&2

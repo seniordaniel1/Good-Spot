@@ -26,6 +26,10 @@ cat > "$tmp/bin/aws" <<'FAKE'
 #!/usr/bin/env bash
 # Fake AWS CLI. Logs every call, answers from FAKE_* variables.
 echo "$*" >> "$FAKE_LOG"
+if [[ "${FAKE_CRLF:-0}" == 1 ]]; then
+  FAKE_CRLF=0 "$0" "$@" | sed 's/$/\r/'
+  exit "${PIPESTATUS[0]}"
+fi
 if [[ "${FAKE_AUTH_FAILS:-0}" == 1 ]]; then
   echo "Unable to locate credentials." >&2
   exit 255
@@ -129,6 +133,12 @@ check "  and says to click the confirmation link"            has "confirm"
 run_checker FAKE_ARN="arn:aws:sts::111122223333:assumed-role/Admin/session"
 check "signed in through a role, not an IAM user: fails"     exit_is 1
 check "  explains it expected an IAM user"                   has "FAIL  signed in as an IAM user, not root"
+
+# The AWS CLI on Windows can end lines with \r\n. In Git Bash the \r would stay
+# in the value, and "1\r" is not equal to "1".
+run_checker FAKE_CRLF=1
+check "Windows line endings from the AWS CLI: still passes"  exit_is 0
+check "  and reports every check as ok"                      lacks "FAIL"
 
 run_checker FAKE_AUTH_FAILS=1
 check "no credentials: exits 2 (could not check), not 1"     exit_is 2
