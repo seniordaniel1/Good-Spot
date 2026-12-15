@@ -774,3 +774,78 @@ app's backend any more, it's a product with its own versioning.
   so credits remaining has to be checked by hand.
 - <!-- Daniel: in one sentence, why a tripwire instead of an allowance? -->
 - <!-- Daniel: why not a budget action that stops resources automatically? -->
+
+---
+
+## ADR-018: RDS — one private, single-AZ micro instance, reached by security group
+
+- **Date:** 2026-12-15
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- v1 needs Postgres on AWS. CLAUDE.md fixes RDS; the settings are open.
+- Goal is $0 out of pocket, so it must fit credits or the legacy free tier.
+- The data can be rebuilt: Flyway seeds the courts, weather is a cache.
+
+**Options**
+
+- Availability: Single-AZ ← chosen / Multi-AZ (a standby, twice the cost).
+- Reachability: no public address ← chosen / public address limited to a home
+  IP.
+- Firewall source: the API's security group ← chosen / the server's IP.
+- Network: default VPC ← chosen / a custom VPC with private subnets.
+- Admin access: temporary CloudShell inside the VPC ← chosen / a jump server /
+  opening the database to a home IP.
+- Passwords: Parameter Store SecureString (free) ← chosen / Secrets Manager
+  ($0.40 per secret per month, adds automatic rotation).
+
+**Choice**
+
+- `db.t4g.micro`, PostgreSQL 16, 20 GB gp2 with autoscaling off, encrypted,
+  1-day backups, deletion protection on.
+- `scripts/aws/check-rds.sh` compares the real instance with these settings.
+
+**Consequence**
+
+- About $14/month at list price, paid by credits or the legacy free tier.
+- Downtime if the zone fails or during patching; up to a day of backups only.
+- The database can't be reached from a laptop, even for debugging.
+- The default VPC's subnets are public, so there is one network layer fewer
+  than a company setup would have.
+- Passwords don't rotate by themselves.
+- <!-- Daniel: what would make you pay for Multi-AZ? -->
+- <!-- Daniel: when is Secrets Manager worth $0.40 a month? -->
+
+---
+
+## ADR-019: The API has its own database role, not the RDS master user
+
+- **Date:** 2026-12-15
+- **Status:** Proposed — *Drafted by Claude — Daniel to review*
+
+**Context**
+
+- RDS creates one master user, which can create roles and databases.
+- The API runs Flyway at startup, so its role must be able to create tables.
+
+**Options**
+
+- API uses the master user: no setup, but a leaked app password controls the
+  whole server.
+- One app role that owns only the `goodspot` database ← chosen.
+- Two roles, one for migrations and one for reading and writing: tightest, but
+  needs a separate migration step in the deploy.
+
+**Choice**
+
+- Role `goodspot` owns database `goodspot`. Created once by
+  `scripts/aws/rds-bootstrap.sql`, which contains no password.
+
+**Consequence**
+
+- A leaked app password can damage this database but not create roles, create
+  databases or read others.
+- It can still drop its own tables. The two-role split would prevent that.
+- One manual step when a new instance is made. In v2, Terraform has to cover it.
+- <!-- Daniel: when would you split the migration role from the app role? -->
